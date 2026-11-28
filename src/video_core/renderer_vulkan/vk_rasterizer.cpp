@@ -87,6 +87,7 @@
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_list_stats.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/shader_warm/shader_warm_builder.h"
 
 namespace Vulkan {
 
@@ -4917,6 +4918,7 @@ void RasterizerVulkan::TickFrame() {
         trace_sample_frame = trace_frame < 4 || trace_rate.Ready(now);
     }
     ComputePipeline::TickUpscalerTrace();
+    VideoCommon::ShaderWarm::NoteFrameDraws(draw_counter);
     draw_counter = 0;
     pending_native_work = false;
     pipeline_cache.TickFrame();

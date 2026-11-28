@@ -597,14 +597,6 @@ QWidget* Home::MakePage() {
                         return btn;
                     };
 
-                    auto* tot_btn = make_choice_btn(
-                        tr("▶  Total Shader Cache (%1 shaders) — Recommended")
-                            .arg(loc.toString(static_cast<qulonglong>(tot_total))),
-                        tr("Prioritizes the %1 initial shaders first and continues up to %2 in the "
-                           "background if you click 'Play now'.")
-                            .arg(loc.toString(static_cast<qulonglong>(init_total)),
-                                 loc.toString(static_cast<qulonglong>(tot_total))),
-                        "#7c3aed", "#181526");
                     auto* init_btn = make_choice_btn(
                         tr("▶  Initial Shader Cache (%1 shaders)")
                             .arg(loc.toString(static_cast<qulonglong>(init_total))),
@@ -612,6 +604,14 @@ QWidget* Home::MakePage() {
                            "next launch you can upgrade to Total.")
                             .arg(loc.toString(static_cast<qulonglong>(init_gfx)),
                                  loc.toString(static_cast<qulonglong>(init_cmp))),
+                        "#7c3aed", "#181526");
+                    auto* tot_btn = make_choice_btn(
+                        tr("▶  Total Shader Cache (%1 shaders) — Recommended")
+                            .arg(loc.toString(static_cast<qulonglong>(tot_total))),
+                        tr("Prioritizes the %1 initial shaders first and continues up to %2 in the "
+                           "background if you click 'Play now'.")
+                            .arg(loc.toString(static_cast<qulonglong>(init_total)),
+                                 loc.toString(static_cast<qulonglong>(tot_total))),
                         "#2e2e3a", "#14141b");
 
                     auto* row_cancel = new QHBoxLayout;

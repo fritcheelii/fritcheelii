@@ -287,6 +287,8 @@ std::atomic<u64> bg_precache_done{0};
 std::atomic<u64> bg_precache_total{0};
 std::atomic<u64> bg_precache_initial_total{0};
 std::atomic<u64> bg_precache_eta_seconds{0};
+std::atomic<u32> bg_last_frame_draws{0};
+std::atomic<s64> bg_last_frame_ms{0};
 
 /// Records `entries` for the finished precache file at `warm_file` (see WarmCountPath).
 void WriteWarmCount(const fs::path& warm_file, u64 entries) {
@@ -461,6 +463,26 @@ bool IsBackgroundPrecacheStopRequested() {
 void ResetBackgroundPrecacheControls() {
     bg_precache_paused.store(false, std::memory_order_relaxed);
     bg_precache_stop.store(false, std::memory_order_relaxed);
+}
+
+void NoteFrameDraws(u32 draws) noexcept {
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    bg_last_frame_draws.store(draws, std::memory_order_relaxed);
+    bg_last_frame_ms.store(now_ms, std::memory_order_relaxed);
+}
+
+bool ShouldRestBackgroundPrecache(u32 draw_threshold) noexcept {
+    const u32 draws = bg_last_frame_draws.load(std::memory_order_relaxed);
+    if (draws < draw_threshold) {
+        return false;
+    }
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    const s64 last_ms = bg_last_frame_ms.load(std::memory_order_relaxed);
+    return last_ms > 0 && (now_ms - last_ms) < 500;
 }
 
 fs::path PrecachedPipelinesPath(u64 title_id) {

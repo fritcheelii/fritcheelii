@@ -10,7 +10,11 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdlib>
 #include <functional>
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
 #include <memory>
 #include <thread>
 #include <utility>
@@ -346,8 +350,24 @@ public:
                             std::chrono::steady_clock::now() - sleep_start).count();
                     }
                 }
-                while (std::chrono::steady_clock::now() < target_time) {
-                    std::this_thread::yield();
+                static const bool low_cpu_pace = [] {
+                    const char* const v = std::getenv("FRITCHEELII_PACE_LOWCPU");
+                    return v != nullptr && v[0] == '1';
+                }();
+                if (low_cpu_pace) {
+                    u32 pace_iter = 0;
+                    while (std::chrono::steady_clock::now() < target_time) {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+                        _mm_pause();
+#endif
+                        if ((++pace_iter & 31) == 0) {
+                            std::this_thread::yield();
+                        }
+                    }
+                } else {
+                    while (std::chrono::steady_clock::now() < target_time) {
+                        std::this_thread::yield();
+                    }
                 }
             } else if (frame_counter > max_frame_count) {
                 frame_counter = 0;

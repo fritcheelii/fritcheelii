@@ -11212,6 +11212,10 @@ Error code: %3</source>
             <source>Enter the game right away without building the extra shaders now.</source>
             <translation>Entrar no jogo na hora sem compilar os shaders extras agora.</translation>
         </message>
+        <message>
+            <source>Cancel</source>
+            <translation>Cancelar</translation>
+        </message>
     </context>
     <context>
         <name>LoadingScreen</name>

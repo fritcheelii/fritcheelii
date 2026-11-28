@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <bit>
+#include <cstdlib>
 
 #include "common/assert.h"
 #include "common/bit_util.h"
 #include "common/fiber.h"
 #include "common/logging.h"
+#include "common/thread.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -486,6 +488,21 @@ void KScheduler::ScheduleImplFiber(KernelCore& kernel) {
 
         // Refresh the highest priority thread.
         highest_priority_thread = m_state.highest_priority_thread;
+    }
+
+    static const bool throttle_bg_guest = [] {
+        const char* const val = std::getenv("FRITCHEELII_THROTTLE_BG_GUEST");
+        return val != nullptr && val[0] == '1';
+    }();
+    if (throttle_bg_guest) {
+        static thread_local bool host_prio_lowered = false;
+        const bool want_low =
+            highest_priority_thread != m_idle_thread && highest_priority_thread->GetPriority() >= 54;
+        if (want_low != host_prio_lowered) {
+            Common::SetCurrentThreadPriority(want_low ? Common::ThreadPriority::Low
+                                                      : Common::ThreadPriority::Normal);
+            host_prio_lowered = want_low;
+        }
     }
 
     // Reload the guest thread context.

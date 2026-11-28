@@ -3,9 +3,11 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <thread>
 
 #if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
@@ -77,8 +79,18 @@ public:
     }
 
 private:
-    // About 10 microseconds of spinning before sleeping.
-    static constexpr int SpinCount = 1024;
+    static int EffectiveSpinCount() noexcept {
+        static const int spin_count = [] {
+            if (const char* const val = std::getenv("FRITCHEELII_SPIN_COUNT")) {
+                const int parsed = std::atoi(val);
+                if (parsed > 0) {
+                    return std::clamp(parsed, 16, 4096);
+                }
+            }
+            return 1024;
+        }();
+        return spin_count;
+    }
 
     static void Pause() {
 #if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
@@ -109,7 +121,8 @@ private:
 
     /// Returns whether it slept.
     bool Acquire() {
-        for (int spin = 0; spin < SpinCount; ++spin) {
+        const int max_spins = EffectiveSpinCount();
+        for (int spin = 0; spin < max_spins; ++spin) {
             Pause();
             if (state.load(std::memory_order_relaxed) == 0) {
                 std::uint32_t expected = 0;
