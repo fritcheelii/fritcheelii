@@ -236,9 +236,17 @@ public:
         if (key == current_key) {
             return this;
         }
-        const auto it{std::find(transition_keys.begin(), transition_keys.end(), current_key)};
-        return it != transition_keys.end() ? transitions[std::distance(transition_keys.begin(), it)]
-                                           : nullptr;
+        for (size_t i = 0; i < transition_keys.size(); ++i) {
+            if (transition_keys[i] == current_key) {
+                GraphicsPipeline* const result = transitions[i];
+                if (i > 0) {
+                    std::swap(transition_keys[i], transition_keys[i - 1]);
+                    std::swap(transitions[i], transitions[i - 1]);
+                }
+                return result;
+            }
+        }
+        return nullptr;
     }
 
     /// The frame the pipeline cache last handed this pipeline out (evicts long unused ones).

@@ -321,11 +321,6 @@ void LoadingScreen::OnLoadProgress(VideoCore::LoadCallbackStage stage, std::size
     if (stage != previous_stage) {
         // The cheese bar shows from the first stage on; the old bar stays hidden.
         cheese_progress->setVisible(true);
-        // Mandatory Fast Essential on Play: hide Skip during normal Play launch; show Skip/Cancel
-        // only when pre-building shaders from the standalone "Shader Cache" button on Home.
-        skip_button->setVisible(stage == VideoCore::LoadCallbackStage::Warm &&
-                                VideoCommon::ShaderWarm::IsStandaloneBuildOnly());
-        skip_button->setEnabled(true);
         previous_stage = stage;
         // reset back to fast shader compiling since the stage changed
         slow_shader_compile_start = false;
@@ -337,6 +332,15 @@ void LoadingScreen::OnLoadProgress(VideoCore::LoadCallbackStage stage, std::size
         window_eta_value = 0;
         recent_ms_per_shader = -1.0;
         cached_estimate.clear();
+    }
+    const bool show_skip = stage == VideoCore::LoadCallbackStage::Warm && total > 0;
+    if (skip_button->isVisible() != show_skip) {
+        if (show_skip) {
+            skip_button->setText(VideoCommon::ShaderWarm::IsStandaloneBuildOnly() ? tr("Cancel")
+                                                                                : tr("Play now"));
+            skip_button->setEnabled(true);
+        }
+        skip_button->setVisible(show_skip);
     }
     // update the max of the progress bar if the number of shaders change
     if (total != previous_total) {

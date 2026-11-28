@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdlib>
 
 #include "common/core_pinning.h"
 
@@ -25,6 +26,23 @@ GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processo
     cores.erase(std::unique(cores.begin(), cores.end()), cores.end());
     plan.performance_cores = cores.size();
     if (cores.size() < MinCoresForGpuThreadPinning) {
+        const char* const pin4 = std::getenv("FRITCHEELII_PIN_4CORE");
+        if (pin4 != nullptr && pin4[0] == '1' && cores.size() >= 4) {
+            // 4-core mode (inspired by Longshot): reserve the last performance physical core
+            // exclusively for GPU back thread, leaving the remaining 3 cores for front + guest.
+            const u32 back_core = cores.back();
+            for (const LogicalProcessor& processor : processors) {
+                if (processor.efficiency_class != fastest) {
+                    continue;
+                }
+                if (processor.core == back_core) {
+                    plan.back.push_back(processor.id);
+                } else {
+                    plan.front.push_back(processor.id);
+                    plan.guest.push_back(processor.id);
+                }
+            }
+        }
         return plan;
     }
     const u32 front_core = cores[1];

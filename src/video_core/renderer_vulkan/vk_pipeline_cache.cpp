@@ -898,6 +898,16 @@ void PipelineCache::SaveUsedPipelines() {
     }
 }
 
+namespace {
+[[nodiscard]] bool PipelineOptEnabled() noexcept {
+    static const bool enabled = [] {
+        const char* const value = std::getenv("FRITCHEELII_PIPELINE_OPT");
+        return value != nullptr && value[0] == '1';
+    }();
+    return enabled;
+}
+} // Anonymous namespace
+
 void PipelineCache::RefreshGraphicsKey() {
     if (!dynamic_features.has_dynamic_vertex_input) {
         graphics_key.state.Refresh(*maxwell3d, dynamic_features);
@@ -1031,12 +1041,23 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
         .shared_memory_size = qmd.shared_alloc,
         .workgroup_size{qmd.block_dim_x, qmd.block_dim_y, qmd.block_dim_z},
     };
-    const auto [pair, is_new]{compute_cache.try_emplace(key)};
-    auto& entry{pair->second};
-    if (is_new) {
-        entry = CreateComputePipeline(key, shader);
-    } else if (!entry.null_pointer_slots.empty() && entry.rebuilds < MaxComputeRebuilds &&
-               StaleNullPointerSlot(entry)) {
+    const bool opt = PipelineOptEnabled();
+    const u64 dispatch_idx = ++compute_dispatch_tick;
+    ComputePipelineCacheEntry* entry_ptr = nullptr;
+    if (opt && last_compute_entry != nullptr && last_compute_key == key) {
+        entry_ptr = last_compute_entry;
+    } else {
+        const auto [pair, is_new]{compute_cache.try_emplace(key)};
+        entry_ptr = &pair->second;
+        if (is_new) {
+            *entry_ptr = CreateComputePipeline(key, shader);
+        }
+        last_compute_key = key;
+        last_compute_entry = entry_ptr;
+    }
+    auto& entry{*entry_ptr};
+    if (!entry.null_pointer_slots.empty() && entry.rebuilds < MaxComputeRebuilds &&
+        (!opt || (dispatch_idx & 15) == 0) && StaleNullPointerSlot(entry)) {
         // The translation dropped accesses through a pointer that was null back then. Which slots
         // the game fills depends on the area, so the new one keeps binding every pointer this one
         // binds, null now or not: a null pointer binds nothing.
@@ -2638,6 +2659,14 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::vector<PrecacheJob> jobs,
                     if (workers.PendingWork() != 0) {
                         allowed = 0;
                     }
+                    // NX2Saria-style rest: pause background shader builds during heavy frames (>= 600 draws).
+                    static const bool bg_shader_rest = [] {
+                        const char* const v = std::getenv("FRITCHEELII_BG_SHADER_REST");
+                        return v != nullptr && v[0] == '1';
+                    }();
+                    if (bg_shader_rest && ShaderWarm::ShouldRestBackgroundPrecache(600)) {
+                        allowed = 0;
+                    }
                 }
                 state->allowed_threads = allowed;
                 if (allowed > 0) {
@@ -2970,21 +2999,41 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
     // Ocarina enters an area). A draw that can't be skipped waits for the worker. The worker
     // reads constant buffers from a copy taken here; texture descriptors and pointer mappings it
     // read are checked again before the pipeline is used, and translated here when they differ.
-    if (const auto it = pending_translations.find(graphics_key); it != pending_translations.end()) {
-        const std::shared_ptr<PendingTranslation> job = it->second;
-        std::unique_lock lock{job->mutex};
-        if (!job->done) {
+    const bool opt = PipelineOptEnabled();
+    if (!opt || !pending_translations.empty()) {
+        if (const auto it = pending_translations.find(graphics_key); it != pending_translations.end()) {
+            const std::shared_ptr<PendingTranslation> job = it->second;
+            std::unique_lock lock{job->mutex};
+            if (!job->done) {
+                lock.unlock();
+                if (CanTranslateAsync()) {
+                    translation_skip = true;
+                    return nullptr;
+                }
+                lock.lock();
+                job->done_cv.wait(lock, [&] { return job->done; });
+            }
             lock.unlock();
-            if (CanTranslateAsync()) {
+            pending_translations.erase(graphics_key);
+            AdoptTranslation(*job);
+        }
+    }
+    GraphicsPipeline* hit_pipeline = nullptr;
+    if (opt) {
+        if (const auto it = graphics_cache.find(graphics_key); it != graphics_cache.end()) {
+            hit_pipeline = it->second.get();
+        } else if (CanTranslateAsync()) {
+            if (auto prebuilt = background_pipelines.Take(graphics_key)) {
+                auto& slot = graphics_cache[graphics_key];
+                slot = std::move(prebuilt);
+                hit_pipeline = slot.get();
+            } else {
+                ReportNewPipelineKey(graphics_key);
+                StartAsyncTranslation();
                 translation_skip = true;
                 return nullptr;
             }
-            lock.lock();
-            job->done_cv.wait(lock, [&] { return job->done; });
         }
-        lock.unlock();
-        pending_translations.erase(graphics_key);
-        AdoptTranslation(*job);
     } else if (!graphics_cache.contains(graphics_key) && CanTranslateAsync()) {
         if (auto prebuilt = background_pipelines.Take(graphics_key)) {
             graphics_cache[graphics_key] = std::move(prebuilt);
@@ -2995,28 +3044,32 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
             return nullptr;
         }
     }
-    const auto [pair, is_new]{graphics_cache.try_emplace(graphics_key)};
-    auto& pipeline{pair->second};
-    if (is_new) {
-        ReportNewPipelineKey(graphics_key);
-        pipeline = background_pipelines.Take(graphics_key);
-        if (!pipeline) {
-            const auto keep = evicted_pointer_slots.Take(graphics_key.Hash());
-            pipeline = CreateGraphicsPipeline(keep ? &*keep : nullptr);
+    GraphicsPipeline* pipeline = hit_pipeline;
+    if (!pipeline) {
+        const auto [pair, is_new]{graphics_cache.try_emplace(graphics_key)};
+        auto& slot{pair->second};
+        if (is_new) {
+            ReportNewPipelineKey(graphics_key);
+            slot = background_pipelines.Take(graphics_key);
+            if (!slot) {
+                const auto keep = evicted_pointer_slots.Take(graphics_key.Hash());
+                slot = CreateGraphicsPipeline(keep ? &*keep : nullptr);
+            }
         }
+        pipeline = slot.get();
     }
     if (!pipeline) {
         return nullptr;
     }
     constexpr auto save_interval = std::chrono::seconds{15};
-    if (used_this_session.insert(pipeline.get()).second &&
+    if (used_this_session.insert(pipeline).second &&
         std::chrono::steady_clock::now() - used_pipelines_saved > save_interval) {
         SaveUsedPipelines();
     }
     if (current_pipeline) {
-        current_pipeline->AddTransition(pipeline.get());
+        current_pipeline->AddTransition(pipeline);
     }
-    current_pipeline = pipeline.get();
+    current_pipeline = pipeline;
     current_pipeline->MarkUsed(frame_count);
     return BuiltPipeline(current_pipeline);
 }

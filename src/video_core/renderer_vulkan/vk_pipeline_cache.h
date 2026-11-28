@@ -313,6 +313,9 @@ private:
     VideoCommon::EvictedPointerSlots evicted_pointer_slots;
 
     ::Common::unordered_map<ComputePipelineCacheKey, ComputePipelineCacheEntry> compute_cache;
+    ComputePipelineCacheKey last_compute_key{};
+    ComputePipelineCacheEntry* last_compute_entry{};
+    u64 compute_dispatch_tick{};
     /// Replaced compute pipelines, destroyed once the GPU and their queued build are done with
     /// them (tick, pipeline)
     std::deque<std::pair<u64, std::unique_ptr<ComputePipeline>>> retired_compute_pipelines;
