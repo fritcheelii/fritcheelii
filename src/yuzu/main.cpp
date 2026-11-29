@@ -66,38 +66,8 @@ static void ConfigurePortableNvidiaShaderCache() {
 
 static void ApplyWindowsProcessTuning() {
     if (const char* prio = std::getenv("FRITCHEELII_ABOVE_NORMAL");
-        prio != nullptr && prio[0] == '1') {
+        prio == nullptr || prio[0] != '0') {
         SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
-    }
-    if (const char* ws = std::getenv("FRITCHEELII_WS_FLOOR"); ws != nullptr && ws[0] == '1') {
-        MEMORYSTATUSEX ms{};
-        ms.dwLength = sizeof(ms);
-        if (GlobalMemoryStatusEx(&ms)) {
-            const SIZE_T ram_mb = static_cast<SIZE_T>(ms.ullTotalPhys >> 20);
-            const SIZE_T floor_mb = std::min<SIZE_T>(ram_mb / 4, 4096);
-            if (floor_mb > 0) {
-                HANDLE tok = nullptr;
-                if (OpenProcessToken(GetCurrentProcess(),
-                                     TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok)) {
-                    TOKEN_PRIVILEGES tp{};
-                    tp.PrivilegeCount = 1;
-                    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-                    if (LookupPrivilegeValueA(nullptr, "SeIncreaseWorkingSetPrivilege",
-                                              &tp.Privileges[0].Luid)) {
-                        AdjustTokenPrivileges(tok, FALSE, &tp, 0, nullptr, nullptr);
-                    }
-                    CloseHandle(tok);
-                }
-                SIZE_T lo = 0, hi = 0;
-                DWORD flags = 0;
-                GetProcessWorkingSetSizeEx(GetCurrentProcess(), &lo, &hi, &flags);
-                const SIZE_T want = floor_mb << 20;
-                const SIZE_T top = std::max<SIZE_T>(hi, want + (SIZE_T{256} << 20));
-                SetProcessWorkingSetSizeEx(GetCurrentProcess(), want, top,
-                                           QUOTA_LIMITS_HARDWS_MIN_DISABLE |
-                                               QUOTA_LIMITS_HARDWS_MAX_DISABLE);
-            }
-        }
     }
 }
 

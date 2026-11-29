@@ -902,11 +902,20 @@ namespace {
 [[nodiscard]] bool PipelineOptEnabled() noexcept {
     static const bool enabled = [] {
         const char* const value = std::getenv("FRITCHEELII_PIPELINE_OPT");
-        return value != nullptr && value[0] == '1';
+        return value == nullptr || value[0] != '0';
     }();
     return enabled;
 }
 } // Anonymous namespace
+
+u64 PipelineCache::MaskDynamicAttributeTypes(u64 raw_attribute_types) noexcept {
+    if (graphics_key.unique_hashes != cached_attr_mask_hashes) {
+        cached_attr_mask = VideoCommon::KeyedAttributeTypes(~u64{0}, graphics_key.unique_hashes,
+                                                            vertex_attribute_masks);
+        cached_attr_mask_hashes = graphics_key.unique_hashes;
+    }
+    return raw_attribute_types & cached_attr_mask;
+}
 
 void PipelineCache::RefreshGraphicsKey() {
     if (!dynamic_features.has_dynamic_vertex_input) {
@@ -920,8 +929,7 @@ void PipelineCache::RefreshGraphicsKey() {
     graphics_key.state.attribute_types = vertex_attribute_types;
     graphics_key.state.Refresh(*maxwell3d, dynamic_features);
     vertex_attribute_types = graphics_key.state.attribute_types;
-    graphics_key.state.attribute_types = VideoCommon::KeyedAttributeTypes(
-        vertex_attribute_types, graphics_key.unique_hashes, vertex_attribute_masks);
+    graphics_key.state.attribute_types = MaskDynamicAttributeTypes(vertex_attribute_types);
 }
 
 GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline() {
@@ -2662,7 +2670,7 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::vector<PrecacheJob> jobs,
                     // NX2Saria-style rest: pause background shader builds during heavy frames (>= 600 draws).
                     static const bool bg_shader_rest = [] {
                         const char* const v = std::getenv("FRITCHEELII_BG_SHADER_REST");
-                        return v != nullptr && v[0] == '1';
+                        return v == nullptr || v[0] != '0';
                     }();
                     if (bg_shader_rest && ShaderWarm::ShouldRestBackgroundPrecache(600)) {
                         allowed = 0;

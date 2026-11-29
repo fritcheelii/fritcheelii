@@ -352,7 +352,7 @@ public:
                 }
                 static const bool low_cpu_pace = [] {
                     const char* const v = std::getenv("FRITCHEELII_PACE_LOWCPU");
-                    return v != nullptr && v[0] == '1';
+                    return v == nullptr || v[0] != '0';
                 }();
                 if (low_cpu_pace) {
                     u32 pace_iter = 0;

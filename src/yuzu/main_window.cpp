@@ -1155,7 +1155,8 @@ void MainWindow::InitializeWidgets() {
     bg_precache_label->setContentsMargins(6, 0, 2, 0);
     bg_precache_label->setStyleSheet(QStringLiteral("color: #a78bfa; font-weight: 600;"));
     bg_precache_label->setToolTip(
-        tr("Preparing remaining shaders in the background on 1 low-priority thread."));
+        tr("Preparing remaining shaders in the background on 1 low-priority thread. "
+           "Runs slower during gameplay to protect FPS and speeds up in menus or when paused."));
     statusBar()->addPermanentWidget(bg_precache_label);
 
     const QString bg_btn_style = QStringLiteral(
@@ -1174,22 +1175,6 @@ void MainWindow::InitializeWidgets() {
         bg_precache_pause_btn->setText(now_paused ? QStringLiteral("▶") : QStringLiteral("⏸"));
     });
     statusBar()->addPermanentWidget(bg_precache_pause_btn);
-
-    bg_precache_stop_btn = new QPushButton(QStringLiteral("⏹"));
-    bg_precache_stop_btn->setVisible(false);
-    bg_precache_stop_btn->setFocusPolicy(Qt::NoFocus);
-    bg_precache_stop_btn->setCursor(Qt::PointingHandCursor);
-    bg_precache_stop_btn->setStyleSheet(bg_btn_style);
-    bg_precache_stop_btn->setToolTip(
-        tr("Stop background shader compilation now. Everything already built is saved and resumes "
-           "automatically on your next launch."));
-    connect(bg_precache_stop_btn, &QPushButton::clicked, this, [this] {
-        VideoCommon::ShaderWarm::RequestStopBackgroundPrecache();
-        bg_precache_stop_btn->setEnabled(false);
-        bg_precache_pause_btn->setEnabled(false);
-        bg_precache_label->setText(tr("Stopping shader cache..."));
-    });
-    statusBar()->addPermanentWidget(bg_precache_stop_btn);
 
     shader_building_label = new QLabel();
     shader_building_label->setToolTip(tr("The amount of shaders currently being built"));
@@ -6161,14 +6146,11 @@ void MainWindow::UpdateStatusBar() {
             bg_precache_pause_btn->setText(QStringLiteral("⏸"));
         }
         bg_precache_pause_btn->setEnabled(true);
-        bg_precache_stop_btn->setEnabled(true);
         bg_precache_label->setVisible(true);
         bg_precache_pause_btn->setVisible(true);
-        bg_precache_stop_btn->setVisible(true);
     } else {
         bg_precache_label->setVisible(false);
         bg_precache_pause_btn->setVisible(false);
-        bg_precache_stop_btn->setVisible(false);
     }
 
     const auto res_info = Settings::values.resolution_info;

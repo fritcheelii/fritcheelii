@@ -186,6 +186,9 @@ public:
         return std::exchange(translation_skip, false);
     }
 
+    /// Masks raw dynamic attribute types to only those read by the active graphics stages.
+    [[nodiscard]] u64 MaskDynamicAttributeTypes(u64 raw_attribute_types) noexcept;
+
 private:
 
     /// With `keep_pointers`, the slots an evicted pipeline of this key bound stay storage buffer
@@ -366,6 +369,8 @@ private:
     Common::ThreadWorker deferred_workers;
     Common::ThreadWorker serialization_thread;
     DynamicFeatures dynamic_features;
+    std::array<u64, 6> cached_attr_mask_hashes{~u64{0}, 0, 0, 0, 0, 0};
+    u64 cached_attr_mask{~u64{0}};
     PipelinePrebuild<GraphicsPipelineCacheKey, GraphicsPipeline> background_pipelines;
     /// The shader precache's rest after Skip on the loading screen, built during the game
     /// (PrecacheShaders). Stopped first in the destructor and at the next load.

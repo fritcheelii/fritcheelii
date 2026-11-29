@@ -7009,8 +7009,8 @@ Dica 2: Os shaders, saves e configurações ficam salvos na pasta 'user' — man
             <translation>Jogar agora</translation>
         </message>
         <message>
-            <source>Start the game now and continue preparing the remaining shaders in the background (early-game shaders are prioritized first).</source>
-            <translation>Inicia o jogo agora e continua preparando os shaders restantes em segundo plano (priorizando os shaders do início do jogo primeiro).</translation>
+            <source>Start the game now and continue preparing the remaining shaders in the background (runs slower during gameplay to protect FPS and speeds up in menus or when paused).</source>
+            <translation>Inicia o jogo agora e continua preparando os shaders restantes em segundo plano (roda mais devagar durante o jogo para proteger o FPS e acelera em menus ou quando pausado).</translation>
         </message>
     </context>
     <context>
@@ -11201,8 +11201,8 @@ Error code: %3</source>
             <translation>▶  Atualizar para Shader Cache Total (%1 shaders)</translation>
         </message>
         <message>
-            <source>Click 'Play now' on the loading screen to keep playing while it finishes in the background (with Pause/Stop controls).</source>
-            <translation>Clique em 'Jogar agora' na tela de carregamento para ir jogando enquanto termina em segundo plano (com botões de Pausar/Parar).</translation>
+            <source>Click 'Play now' on the loading screen to keep playing while it finishes in the background (with Pause button).</source>
+            <translation>Clique em 'Jogar agora' na tela de carregamento para ir jogando enquanto termina em segundo plano (com botão de Pausar).</translation>
         </message>
         <message>
             <source>▶  Play with Initial Cache</source>
@@ -11373,8 +11373,8 @@ trocar, limpar ou importar saves.</translation>
     <context>
         <name>GMainWindow</name>
         <message>
-            <source>Preparing remaining shaders in the background on 1 low-priority thread.</source>
-            <translation>Preparando os shaders restantes em segundo plano em 1 thread de baixa prioridade.</translation>
+            <source>Preparing remaining shaders in the background on 1 low-priority thread. Runs slower during gameplay to protect FPS and speeds up in menus or when paused.</source>
+            <translation>Preparando os shaders restantes em segundo plano em 1 thread de baixa prioridade. Roda mais devagar durante o jogo para proteger o FPS e acelera em menus ou quando pausado.</translation>
         </message>
         <message>
             <source>Pause or resume background shader compilation.</source>
