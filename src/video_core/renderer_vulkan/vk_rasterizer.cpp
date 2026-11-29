@@ -522,11 +522,18 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
     }
     // Vertex attribute formats are draw parameters with dynamic vertex input (UpdateVertexInput
     // records them for every draw); only the type class of each attribute is in the pipeline key.
-    if (maxwell3d->dirty.flags[Dirty::VertexInput] &&
-        (!draw.pipeline->HasDynamicVertexInput() ||
-         FixedPipelineState::DynamicAttributeTypes(maxwell3d->regs) !=
-             draw.pipeline->DynamicAttributeTypes())) {
-        return full(FullDraw::VertexInput);
+    if (maxwell3d->dirty.flags[Dirty::VertexInput]) {
+        static const bool delta_mask_opt = [] {
+            const char* const v = std::getenv("FRITCHEELII_DELTA_MASK_OPT");
+            return v == nullptr || v[0] != '0';
+        }();
+        const u64 raw_types = FixedPipelineState::DynamicAttributeTypes(maxwell3d->regs);
+        const u64 keyed_types =
+            delta_mask_opt ? pipeline_cache.MaskDynamicAttributeTypes(raw_types) : raw_types;
+        if (!draw.pipeline->HasDynamicVertexInput() ||
+            keyed_types != draw.pipeline->DynamicAttributeTypes()) {
+            return full(FullDraw::VertexInput);
+        }
     }
     const auto& handles = draw.pipeline->HandleConstantBuffers();
     for (size_t stage = 0; stage < handles.size() && !delta.Empty(); ++stage) {

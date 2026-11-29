@@ -664,15 +664,15 @@ QWidget* Home::MakePage() {
                             return btn;
                         };
 
+                        auto* keep_btn = make_btn(
+                            tr("▶  Play with Initial Cache"),
+                            tr("Enter the game right away without building the extra shaders now."),
+                            "#7c3aed", "#181526");
                         auto* upg_btn = make_btn(
                             tr("▶  Upgrade to Total Shader Cache (%1 shaders)")
                                 .arg(loc.toString(static_cast<qulonglong>(tot_total))),
                             tr("Click 'Play now' on the loading screen to keep playing while it "
-                               "finishes in the background (with Pause/Stop controls)."),
-                            "#7c3aed", "#181526");
-                        auto* keep_btn = make_btn(
-                            tr("▶  Play with Initial Cache"),
-                            tr("Enter the game right away without building the extra shaders now."),
+                               "finishes in the background (with Pause button)."),
                             "#2e2e3a", "#14141b");
 
                         int choice = 0;

@@ -5,7 +5,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <chrono>
+#include <cstdlib>
 #include <thread>
+#if defined(_M_X64) || defined(__x86_64__)
+#include <immintrin.h>
+#endif
 
 #ifdef __linux__
 #include <sys/prctl.h>
@@ -119,8 +123,21 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                     // still waiting after 2 s (menus, loading) goes back to 1 ms sleeps.
                     Profile::Scope scope{Profile::Zone::PendingSleep};
                     const WaitStats::IdleScope idle{WaitStats::g_front_poll_ns};
+                    static const bool front_poll_opt = [] {
+                        const char* const v = std::getenv("FRITCHEELII_FRONT_POLL_OPT");
+                        return v != nullptr && v[0] == '1';
+                    }();
+                    const auto spin_limit = front_poll_opt ? std::chrono::microseconds{150}
+                                                           : std::chrono::microseconds{500};
                     const auto waited = std::chrono::steady_clock::now() - last_progress;
-                    if (waited < std::chrono::microseconds{500}) {
+                    if (waited < spin_limit) {
+                        if (front_poll_opt) {
+#if defined(_M_X64) || defined(__x86_64__)
+                            for (int p = 0; p < 32; ++p) {
+                                _mm_pause();
+                            }
+#endif
+                        }
                         std::this_thread::yield();
                     } else if (waited < std::chrono::seconds{2}) {
 #ifdef _WIN32

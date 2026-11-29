@@ -250,7 +250,7 @@ LoadingScreen::LoadingScreen(QWidget* parent)
     skip_button->setStyleSheet(CheezyTheme::Transform(QString::fromUtf8(SKIP_BUTTON_STYLE)));
     skip_button->setToolTip(
         tr("Start the game now and continue preparing the remaining shaders in the background "
-           "(early-game shaders are prioritized first)."));
+           "(runs slower during gameplay to protect FPS and speeds up in menus or when paused)."));
     skip_button->hide();
     ui->verticalLayout->insertWidget(2, skip_button, 0, Qt::AlignHCenter | Qt::AlignTop);
     connect(skip_button, &QPushButton::clicked, this, [this] {

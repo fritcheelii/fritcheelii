@@ -492,7 +492,7 @@ void KScheduler::ScheduleImplFiber(KernelCore& kernel) {
 
     static const bool throttle_bg_guest = [] {
         const char* const val = std::getenv("FRITCHEELII_THROTTLE_BG_GUEST");
-        return val != nullptr && val[0] == '1';
+        return val == nullptr || val[0] != '0';
     }();
     if (throttle_bg_guest) {
         static thread_local bool host_prio_lowered = false;
