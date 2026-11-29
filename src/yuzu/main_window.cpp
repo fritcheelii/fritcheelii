@@ -3160,7 +3160,6 @@ void MainWindow::OnEmulationStopped() {
     }
     bg_precache_label->setVisible(false);
     bg_precache_pause_btn->setVisible(false);
-    bg_precache_stop_btn->setVisible(false);
     shader_building_label->setVisible(false);
     res_scale_label->setVisible(false);
     emu_speed_label->setVisible(false);
