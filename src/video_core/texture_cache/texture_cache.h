@@ -1089,27 +1089,88 @@ bool TextureCache<P>::PublishComputeCollisionImage(u32 index) {
     // Downloaded with the next fence's flushes and written back once the GPU reaches that fence,
     // as a preemptively downloaded render target is, instead of waiting for the GPU here.
     uncommitted_downloads.emplace_back(PendingDownload{true, 0, image_id});
+    has_uncommitted_flushes.store(true, std::memory_order_release);
     return true;
 }
 
 template <class P>
 void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compute, bool blacklist) {
+    auto& table = compute ? channel_state->compute_image_table : channel_state->graphics_image_table;
+    table.SyncHostPages(*gpu_memory);
+    const bool byte_offset_handles = Tegra::Texture::UsesHeaderByteOffsetHandles(
+        gpu_memory->UsesNativeTiling(), Settings::GetCurrentProgramID());
+    struct SeenView {
+        u32 index{~0U};
+        ImageViewId id{};
+        bool valid{false};
+    };
     bool has_blacklisted = false;
     do {
         has_deleted_images = false;
         if (blacklist) {
             has_blacklisted = false;
         }
-        const ImageViewInOut* previous{};
+        std::array<SeenView, 32> seen{};
         for (ImageViewInOut& view : views) {
-            // An element repeating the one before (a handle table holding one shadow map in
-            // many elements, say) is the same view: visiting it again only prepares it again.
-            // Not once this pass has deleted image views (scaling an image down below does):
-            // that view may have gone with them.
-            view.id = previous != nullptr && previous->index == view.index && !has_deleted_images
-                          ? previous->id
-                          : VisitImageView(view.index, compute);
-            previous = &view;
+            const u32 raw_index = view.index;
+            const u32 resolved_index = Tegra::Texture::TextureHeaderIndex(
+                raw_index, table.current_limit, byte_offset_handles);
+            if (resolved_index > table.current_limit) {
+                view.id = NULL_IMAGE_VIEW_ID;
+                continue;
+            }
+            SeenView& slot = seen[resolved_index & 31U];
+            if (!has_deleted_images && slot.valid && slot.index == resolved_index) {
+                view.id = slot.id;
+            } else {
+                auto const [descriptor_ptr, is_new] = table.ReadRef(*gpu_memory, resolved_index);
+                ImageViewId id = NULL_IMAGE_VIEW_ID;
+                if (is_new) {
+                    const auto& descriptor = *descriptor_ptr;
+                    if (IsValidEntry(*gpu_memory, descriptor)) {
+                        const auto [pair, is_new_tc] = channel_state->image_views.try_emplace(descriptor);
+                        if (is_new_tc) {
+                            const auto failed_images = [&]() -> u32 {
+                                if constexpr (requires { runtime.FailedImages(); }) {
+                                    return runtime.FailedImages();
+                                } else {
+                                    return 0;
+                                }
+                            };
+                            const u32 failed_before = failed_images();
+                            pair->second = CreateImageView(descriptor);
+                            if (pair->second == NULL_IMAGE_VIEW_ID && failed_images() != failed_before) {
+                                channel_state->image_views.erase(pair);
+                                table.bound_ids[resolved_index] = NULL_IMAGE_VIEW_ID;
+                                id = NULL_IMAGE_VIEW_ID;
+                            } else {
+                                if (pair->second != NULL_IMAGE_VIEW_ID) {
+                                    image_view_descriptors[pair->second].emplace_back(
+                                        current_channel_id, descriptor);
+                                }
+                                PrepareImageView(pair->second, false, false);
+                                table.bound_ids[resolved_index] = pair->second;
+                                id = pair->second;
+                            }
+                        } else {
+                            PrepareImageView(pair->second, false, false);
+                            table.bound_ids[resolved_index] = pair->second;
+                            id = pair->second;
+                        }
+                    } else {
+                        table.bound_ids[resolved_index] = NULL_IMAGE_VIEW_ID;
+                    }
+                } else {
+                    id = table.bound_ids[resolved_index];
+                    if (id != NULL_IMAGE_VIEW_ID) {
+                        PrepareImageView(id, false, false);
+                    }
+                }
+                view.id = id;
+                if (!has_deleted_images) {
+                    slot = {resolved_index, id, true};
+                }
+            }
             if (blacklist) {
                 if (view.blacklist && view.id != NULL_IMAGE_VIEW_ID) {
                     const ImageViewBase& image_view = slot_image_views[view.id];
@@ -1236,83 +1297,39 @@ void TextureCache<P>::MemoizeTextures(SampledTextureMemo& memo,
 }
 
 template <class P>
-void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views) {
+void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views,
+                                        u64 bound_view_serial) {
     if (!Settings::values.barrier_feedback_loops.GetValue()) {
         return;
     }
     const auto& regs = maxwell3d->regs;
     const bool writes_depth_stencil = regs.depth_write_enabled != 0 || regs.stencil_enable != 0;
-    const auto barrier = [&] {
-        if (feedback_depth_dirty) {
-            runtime.BarrierFeedbackLoop();
-            feedback_depth_dirty = false;
-        }
-    };
     SCOPE_EXIT {
         if (writes_depth_stencil) {
             feedback_depth_dirty = true;
         }
     };
 
-    if (render_targets_serial == last_feedback_loop_serial &&
-        texture_bindings_serial == last_feedback_texture_serial) {
-        if (last_feedback_loop_result) {
-            barrier();
-        }
-        return;
-    }
-    if (render_targets_serial != last_feedback_loop_serial) {
+    const bool views_retired = bound_view_serial != image_view_removal_serial;
+    if (render_targets_serial != feedback_render_targets_serial || views_retired) {
         feedback_depth_dirty = true;
+        feedback_render_targets_serial = render_targets_serial;
     }
-
-    if (rt_active_mask == 0) {
-        last_feedback_loop_serial = render_targets_serial;
-        last_feedback_texture_serial = texture_bindings_serial;
-        last_feedback_loop_result = false;
+    if (!feedback_depth_dirty || !rt_depth_image_id || views.empty()) {
         return;
     }
-    const u32 depth_bit = 1u << NUM_RT;
-    const bool depth_active = (rt_active_mask & depth_bit) != 0;
-
-    const bool requires_barrier = [&] {
-        for (const auto& view : views) {
-            if (!view.id) {
-                continue;
-            }
-
-            {
-                bool is_continue = false;
-                for (size_t i = 0; i < 8; ++i)
-                    is_continue |= (rt_active_mask & (1u << i)) && view.id == render_targets.color_buffer_ids[i];
-                if (is_continue)
-                    continue;
-            }
-
-            if (depth_active && view.id == render_targets.depth_buffer_id)
-                continue;
-
-            const ImageId view_image_id = slot_image_views[view.id].image_id;
-            {
-                bool is_continue = false;
-                for (size_t i = 0; i < 8; ++i)
-                    is_continue |= (rt_active_mask & (1u << i)) && view_image_id == rt_image_id[i];
-                if (is_continue)
-                    continue;
-            }
-            if (depth_active && view_image_id == rt_depth_image_id) {
-                return true;
-            }
+    if (!views_retired) {
+        const bool samples_depth = std::ranges::any_of(views, [&](const ImageViewInOut& view) {
+            return view.id && view.id != render_targets.depth_buffer_id &&
+                   slot_image_views[view.id].image_id == rt_depth_image_id;
+        });
+        if (!samples_depth ||
+            std::ranges::find(rt_image_id, rt_depth_image_id) != rt_image_id.end()) {
+            return;
         }
-
-        return false;
-    }();
-
-    last_feedback_loop_serial = render_targets_serial;
-    last_feedback_texture_serial = texture_bindings_serial;
-    last_feedback_loop_result = requires_barrier;
-    if (requires_barrier) {
-        barrier();
     }
+    runtime.BarrierFeedbackLoop();
+    feedback_depth_dirty = false;
 }
 
 template <class P>
@@ -1350,9 +1367,10 @@ SamplerId TextureCache<P>::GetSamplerId(u32 index, bool compute) {
         LOG_TRACE(HW_GPU, "Invalid sampler index={}", index);
         return NULL_SAMPLER_ID;
     }
-    auto const [descriptor, is_new] = table.Read(*gpu_memory, index);
+    table.SyncHostPages(*gpu_memory);
+    auto const [descriptor, is_new] = table.ReadRef(*gpu_memory, index);
     if (is_new) {
-        auto const id = FindSampler(descriptor, compute);
+        auto const id = FindSampler(*descriptor, compute);
         table.bound_ids[index] = id;
         return id;
     }
@@ -1707,8 +1725,10 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
         LOG_TRACE(HW_GPU, "Invalid image view index={}", index);
         return NULL_IMAGE_VIEW_ID;
     }
-    auto const [descriptor, is_new] = table.Read(*gpu_memory, index);
+    table.SyncHostPages(*gpu_memory);
+    auto const [descriptor_ptr, is_new] = table.ReadRef(*gpu_memory, index);
     if (is_new) {
+        const auto& descriptor = *descriptor_ptr;
         if (IsValidEntry(*gpu_memory, descriptor)) {
             const auto [pair, is_new_tc] = channel_state->image_views.try_emplace(descriptor);
             if (is_new_tc) {
@@ -2328,6 +2348,7 @@ void TextureCache<P>::CommitAsyncFlushes() {
             uncommitted_downloads.clear();
             async_buffers.emplace_back(std::move(uncommitted_async_buffers));
             uncommitted_async_buffers.clear();
+            has_uncommitted_flushes.store(false, std::memory_order_release);
             return;
         }
         size_t total_size_bytes = 0;
@@ -2375,6 +2396,7 @@ void TextureCache<P>::CommitAsyncFlushes() {
     }
     committed_downloads.emplace_back(std::move(uncommitted_downloads));
     uncommitted_downloads.clear();
+    has_uncommitted_flushes.store(false, std::memory_order_release);
 }
 
 template <class P>
@@ -2569,6 +2591,7 @@ void TextureCache<P>::DownloadImageIntoBuffer(typename TextureCache<P>::Image* i
         uncommitted_downloads.emplace_back(new_download);
         auto download_map = runtime.DownloadStagingBuffer(size, true);
         uncommitted_async_buffers.emplace_back(download_map);
+        has_uncommitted_flushes.store(true, std::memory_order_release);
         std::array buffers{
             buffer,
             download_map.buffer,
@@ -3238,6 +3261,7 @@ void TextureCache<P>::InvalidateScale(Image& image) {
     for (const ImageViewId image_view_id : image_view_ids) {
         sentenced_image_view.Push(std::move(slot_image_views[image_view_id]));
         slot_image_views.erase(image_view_id);
+        ++image_view_removal_serial;
     }
     image.image_view_ids.clear();
     image.image_view_infos.clear();
@@ -4057,8 +4081,11 @@ std::pair<u32, u32> TextureCache<P>::PrepareDmaImage(ImageId dst_id, GPUVAddr ba
     const auto& image = slot_images[dst_id];
     const auto base = image.TryFindBase(base_addr);
     PrepareImage(dst_id, mark_as_modified, false);
-    const auto& new_image = slot_images[dst_id];
-    lru_cache.Touch(new_image.lru_index, frame_tick);
+    auto& new_image = slot_images[dst_id];
+    if (new_image.lru_tick < frame_tick) {
+        new_image.lru_tick = frame_tick;
+        lru_cache.Touch(new_image.lru_index, frame_tick);
+    }
     return std::make_pair(base->level, base->layer);
 }
 
@@ -4360,6 +4387,7 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
     image.address_space = current_address_space;
     total_used_memory += ImageMemoryBytes(slot_images[image_id]);
     image.lru_index = lru_cache.Insert(image_id, frame_tick);
+    image.lru_tick = frame_tick;
 
     ForEachGPUPage(image.gpu_addr, image.guest_size_bytes, [this, image_id](u64 page) {
         (*channel_state->gpu_page_table)[page].push_back(image_id);
@@ -4641,6 +4669,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
             sentenced_image_view.Push(std::move(slot_image_views[image_view_id]));
         }
         slot_image_views.erase(image_view_id);
+        ++image_view_removal_serial;
     }
     const bool retained = RetainPendingImageDownloads(image_id, slot_images[image_id],
                                                        uncommitted_downloads, committed_downloads);
@@ -4875,7 +4904,10 @@ void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool 
         }
         MarkModification(image);
     }
-    lru_cache.Touch(image.lru_index, frame_tick);
+    if (image.lru_tick < frame_tick) {
+        image.lru_tick = frame_tick;
+        lru_cache.Touch(image.lru_index, frame_tick);
+    }
 }
 
 template <class P>
@@ -4998,6 +5030,7 @@ void TextureCache<P>::BindRenderTarget(ImageViewId* old_id, ImageViewId new_id) 
             False(slot_images[old_view.image_id].flags & (ImageFlagBits::Unbacked | ImageFlagBits::TrimmedLevels))) {
             const PendingDownload new_download{true, 0, old_view.image_id};
             uncommitted_downloads.emplace_back(new_download);
+            has_uncommitted_flushes.store(true, std::memory_order_release);
         }
     }
     *old_id = new_id;

@@ -945,7 +945,7 @@ void DmaPusher::RefreshSnapshot(CommandList& list, u64 now, size_t first_entry) 
          ++i) {
         const CommandListHeader& entry = list.command_lists[i];
         const u32 offset = list.submitted_offsets[i];
-        if (offset + entry.size > list.submitted_words.size()) {
+        if (entry.size == 0 || offset + entry.size > list.submitted_words.size()) {
             continue;
         }
         memory_manager.ReadBlockUnsafe(entry.addr, list.submitted_words.data() + offset,
@@ -963,7 +963,7 @@ void DmaPusher::RefreshDeferredEntries(CommandList& list) {
         }
         const CommandListHeader& entry = list.command_lists[i];
         const u32 offset = list.submitted_offsets[i];
-        if (offset + entry.size > list.submitted_words.size()) {
+        if (entry.size == 0 || offset + entry.size > list.submitted_words.size()) {
             continue;
         }
         memory_manager.ReadBlockUnsafe(entry.addr, list.submitted_words.data() + offset,

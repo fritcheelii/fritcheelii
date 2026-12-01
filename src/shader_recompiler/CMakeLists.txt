@@ -191,6 +191,7 @@ add_library(shader_recompiler STATIC
     ir_opt/position_pass.cpp
     ir_opt/rescaling_pass.cpp
     ir_opt/ssa_rewrite_pass.cpp
+    ir_opt/warp_shared_order_pass.cpp
     ir_opt/texture_pass.cpp
     ir_opt/vendor_workaround_pass.cpp
     ir_opt/verification_pass.cpp

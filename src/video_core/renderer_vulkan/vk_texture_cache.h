@@ -432,8 +432,17 @@ public:
         return image_ranges;
     }
 
+    [[nodiscard]] std::optional<u32> ColorAttachment(size_t index) const noexcept {
+        if (index >= rt_map.size() || rt_map[index] >= num_images) {
+            return std::nullopt;
+        }
+        return static_cast<u32>(rt_map[index]);
+    }
+
     [[nodiscard]] bool HasAspectColorBit(size_t index) const noexcept {
-        return (image_ranges.at(rt_map[index]).aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
+        const std::optional<u32> attachment = ColorAttachment(index);
+        return attachment.has_value() &&
+               (image_ranges[*attachment].aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
     }
 
     [[nodiscard]] bool HasAspectDepthBit() const noexcept {

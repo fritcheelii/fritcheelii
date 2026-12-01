@@ -142,6 +142,7 @@ add_library(video_core STATIC
     present.h
     pte_kind.h
     query_cache/bank_base.h
+    query_cache/stable_slots.h
     query_cache/query_base.h
     query_cache/query_cache_base.h
     query_cache/query_cache.h
@@ -239,6 +240,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_gpu_cost.cpp
     renderer_vulkan/vk_gpu_cost.h
     renderer_vulkan/vk_graphics_pipeline.cpp
+    renderer_vulkan/fast_graphics_pipeline.h
     renderer_vulkan/vk_graphics_pipeline.h
     renderer_vulkan/vk_multi_range_buffer.cpp
     renderer_vulkan/vk_multi_range_buffer.h
@@ -267,6 +269,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_shader_util.h
     renderer_vulkan/vk_staging_buffer_pool.cpp
     renderer_vulkan/vk_staging_buffer_pool.h
+    renderer_vulkan/vk_stream_ring.h
     renderer_vulkan/vk_state_tracker.cpp
     renderer_vulkan/vk_state_tracker.h
     renderer_vulkan/vk_swapchain.cpp

@@ -343,6 +343,7 @@ struct Info {
     bool uses_demote_to_helper_invocation{};
     bool uses_subgroup_vote{};
     bool uses_subgroup_mask{};
+    bool orders_warp_shared_memory{};
     bool uses_fswzadd{};
     bool uses_derivatives{};
     bool uses_typeless_image_reads{};

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstdlib>
+#include <cstring>
 
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -26,6 +28,24 @@
 #include "video_core/texture_cache/util.h"
 
 namespace Tegra {
+namespace {
+bool MethodOptEnabled() {
+    static const bool enabled = [] {
+        const char* const v = std::getenv("FRITCHEELII_METHOD_OPT");
+        return v == nullptr || v[0] != '0';
+    }();
+    return enabled;
+}
+
+bool FrontOptEnabled() {
+    static const bool enabled = [] {
+        const char* const v = std::getenv("FRITCHEELII_FRONT_OPT");
+        return v == nullptr || v[0] != '0';
+    }();
+    return enabled;
+}
+} // namespace
+
 bool MemoryManager::IsShuttingDown() const {
     return system.IsShuttingDown();
 }
@@ -517,6 +537,24 @@ void MemoryManager::ReadBlockUnsafe(GPUVAddr gpu_src_addr, void* dest_buffer, co
             std::memcpy(dest_buffer, pointer, size);
             return;
         }
+    } else if (FrontOptEnabled() && size > 0 && size <= 64 * 1024) {
+        GPUVAddr addr = gpu_src_addr;
+        auto* dst = static_cast<u8*>(dest_buffer);
+        std::size_t remaining = size;
+        while (remaining > 0) {
+            const std::size_t page_off = static_cast<std::size_t>(addr & (SmallPage - 1));
+            const std::size_t chunk = (std::min)(remaining, SmallPage - page_off);
+            const u8* const pointer = GetPointer(addr);
+            if (!pointer) {
+                ReadBlockImpl(addr, dst, remaining, VideoCommon::CacheType::None, true, caller);
+                return;
+            }
+            std::memcpy(dst, pointer, chunk);
+            addr += chunk;
+            dst += chunk;
+            remaining -= chunk;
+        }
+        return;
     }
     ReadBlockImpl(gpu_src_addr, dest_buffer, size, VideoCommon::CacheType::None, true, caller);
 }
@@ -537,6 +575,14 @@ void MemoryManager::ReadWordsUnsafe(GPUVAddr gpu_src_addr, u32* dest, std::size_
 void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size, [[maybe_unused]] VideoCommon::CacheType which, bool unsafe) {
     // Give Switch 2 sparse pages the write lands on their memory first (otherwise it is dropped).
     Tegra::Nx2BackSparseWrite(gpu_dest_addr, size, src_buffer);
+    if (unsafe && MethodOptEnabled() && size <= 0x1000 &&
+        (gpu_dest_addr & 0xfff) + size <= 0x1000 &&
+        VideoCore::g_read_downloads.load(std::memory_order_relaxed) == 0) {
+        if (u8* const physical = GetPointer(gpu_dest_addr)) [[likely]] {
+            std::memcpy(physical, src_buffer, size);
+            return;
+        }
+    }
     auto just_advance = [&]([[maybe_unused]] std::size_t page_index, [[maybe_unused]] std::size_t offset, std::size_t copy_amount) {
         src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
     };

@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "common/common_types.h"
+#include "video_core/query_cache/stable_slots.h"
 
 namespace VideoCommon {
 
@@ -49,11 +50,13 @@ public:
         if (how_many > references.load(std::memory_order_relaxed)) {
             UNREACHABLE();
         }
-        references.fetch_sub(how_many, std::memory_order_relaxed);
+        references.fetch_sub(how_many, std::memory_order_release);
     }
 
     void Close() {
-        bank_size = current_slot;
+        if (bank_size != current_slot) {
+            bank_size = current_slot;
+        }
     }
 
     bool IsClosed() const {
@@ -68,7 +71,7 @@ public:
 template <typename BankType>
 class BankPool {
 private:
-    std::deque<BankType> bank_pool;
+    StableSlots<BankType> bank_pool;
     std::deque<size_t> bank_indices;
 
 public:

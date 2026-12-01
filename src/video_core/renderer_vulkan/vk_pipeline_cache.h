@@ -316,8 +316,11 @@ private:
     VideoCommon::EvictedPointerSlots evicted_pointer_slots;
 
     ::Common::unordered_map<ComputePipelineCacheKey, ComputePipelineCacheEntry> compute_cache;
-    ComputePipelineCacheKey last_compute_key{};
-    ComputePipelineCacheEntry* last_compute_entry{};
+    struct ComputeMruEntry {
+        ComputePipelineCacheKey key{};
+        ComputePipelineCacheEntry* entry{};
+    };
+    std::array<ComputeMruEntry, 8> compute_mru{};
     u64 compute_dispatch_tick{};
     /// Replaced compute pipelines, destroyed once the GPU and their queued build are done with
     /// them (tick, pipeline)
@@ -364,6 +367,7 @@ private:
     /// and yuzu_cmd load with a stop token that never stops
     std::stop_source serialization_stop;
     Common::ThreadWorker workers;
+    std::unique_ptr<Common::ThreadWorker> fragment_library_workers;
     /// Software HMMA compute pipelines on drivers that take minutes on them
     /// (Device::DefersSoftwareMatrixPipelines); nothing waits for this worker.
     Common::ThreadWorker deferred_workers;

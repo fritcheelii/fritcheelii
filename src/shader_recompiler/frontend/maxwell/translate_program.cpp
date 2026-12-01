@@ -463,6 +463,7 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
         Optimization::RescalingPass(program);
     }
     Optimization::DeadCodeEliminationPass(program);
+    Optimization::WarpSharedOrderPass(program);
     TightenOutputVertices(program);
     if (Settings::values.renderer_debug) {
         Optimization::VerificationPass(program);

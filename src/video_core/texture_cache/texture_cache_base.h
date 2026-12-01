@@ -301,7 +301,11 @@ public:
                          std::span<const ImageViewInOut> views, std::span<const SamplerId> samplers);
 
     /// Handle feedback loops during draws.
-    void CheckFeedbackLoop(std::span<const ImageViewInOut> views);
+    void CheckFeedbackLoop(std::span<const ImageViewInOut> views, u64 bound_view_serial);
+
+    [[nodiscard]] u64 ImageViewRemovalSerial() const noexcept {
+        return image_view_removal_serial;
+    }
 
     [[nodiscard]] bool SamplesRenderTarget(std::span<const ImageViewInOut> views);
 
@@ -416,6 +420,11 @@ public:
 
     /// Whether CommitAsyncFlushes would commit anything (downloads or their buffers).
     [[nodiscard]] bool HasAsyncFlushWork() const noexcept;
+
+    /// Lock-free hint for FenceManager::CommitCacheFlushes (may return true conservatively).
+    [[nodiscard]] bool MayHaveUncommittedFlushes() const noexcept {
+        return has_uncommitted_flushes.load(std::memory_order_acquire);
+    }
 
     /// Return true when the caller should wait for async downloads
     [[nodiscard]] bool ShouldWaitAsyncFlushes() const noexcept;
@@ -680,6 +689,8 @@ private:
     u64 last_feedback_texture_serial = 0;
     bool last_feedback_loop_result = false;
     bool feedback_depth_dirty = true;
+    u64 image_view_removal_serial = 0;
+    u64 feedback_render_targets_serial = 0;
     FramebufferId last_framebuffer_id{};
     u64 last_framebuffer_serial = 0;
 
@@ -758,6 +769,7 @@ private:
     std::vector<AsyncBuffer> uncommitted_async_buffers;
     std::deque<std::vector<AsyncBuffer>> async_buffers;
     std::deque<AsyncBuffer> async_buffers_death_ring;
+    std::atomic<bool> has_uncommitted_flushes{false};
 
     struct LRUItemParams {
         using ObjectType = ImageId;

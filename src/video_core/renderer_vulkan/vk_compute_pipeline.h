@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <functional>
@@ -64,6 +65,15 @@ public:
 
     static constexpr u64 Ocarina1440pShader = 0x6bd913e1f34e83ebULL;
     [[nodiscard]] bool CanReplaceOcarinaUpscale() const;
+    [[nodiscard]] bool CanBeOotFsrPreset() const noexcept {
+        return !info.stores_global_memory && info.image_buffer_descriptors.empty() &&
+               info.image_descriptors.size() == 1 && info.image_descriptors.front().count == 1 &&
+               info.image_descriptors.front().is_written && !info.image_descriptors.front().is_read &&
+               !info.image_descriptors.front().is_byte_addressed &&
+               Shader::NumDescriptors(info.texture_descriptors) == 1 &&
+               std::ranges::none_of(info.storage_buffers_descriptors,
+                                    &Shader::StorageBufferDescriptor::is_written);
+    }
 
     bool IsBound() const noexcept {
         return static_cast<bool>(pipeline);

@@ -81,6 +81,7 @@ public:
         // and the fencing thread crashed walking it. Its own lock, held for no callbacks.
         std::scoped_lock lock{uncommitted_guard};
         uncommitted_operations.emplace_back(std::move(func));
+        has_uncommitted_operations.store(true, std::memory_order_release);
     }
 
     void SignalFence(std::function<void()>&& func) {
@@ -98,10 +99,11 @@ public:
             TryReleasePendingFences<false>();
         }
         auto [should_flush, committed_flushes] = CommitCacheFlushes();
+        const bool skip_empty = !delay_fence && committed_flushes == 0 && SkipEmptyFence();
         if (Nx2Profile::Enabled()) {
-            NoteFenceDecision(delay_fence, committed_flushes);
+            NoteFenceDecision(delay_fence, committed_flushes, skip_empty);
         }
-        if (!delay_fence && committed_flushes == 0 && SkipEmptyFence()) {
+        if (skip_empty) {
             Nx2Profile::Scope skipped_scope{Nx2Profile::Zone::FenceSkipped};
             func();
             rasterizer.InvalidateGPUCache();
@@ -120,6 +122,7 @@ public:
                 uncommitted_operations.emplace_back(std::move(func));
             }
             pending_operations.emplace_back(std::move(uncommitted_operations));
+            has_uncommitted_operations.store(false, std::memory_order_relaxed);
             if (!spare_operations.empty()) {
                 uncommitted_operations = std::move(spare_operations.back());
                 spare_operations.pop_back();
@@ -398,7 +401,7 @@ private:
     /// waited for it).
     CacheFlushes CommitCacheFlushes() {
         CacheFlushes flushes{};
-        {
+        if (texture_cache.MayHaveUncommittedFlushes()) {
             std::scoped_lock lock{texture_cache.mutex};
             flushes.should_flush = texture_cache.HasUncommittedFlushes();
             if (texture_cache.HasAsyncFlushWork()) {
@@ -406,7 +409,7 @@ private:
                 flushes.committed |= TextureFlushes;
             }
         }
-        {
+        if (buffer_cache.MayHaveUncommittedFlushes()) {
             std::scoped_lock lock{buffer_cache.mutex};
             if (buffer_cache.HasUncommittedFlushes()) {
                 buffer_cache.CommitAsyncFlushes();
@@ -423,28 +426,33 @@ private:
     /// cost the GPU thread ~5% and woke the fencing thread for each. One in 64 is still made, so
     /// the operations fences carry along (query slot cleanup) keep running.
     // With the GPU profile on: why fences are made rather than skipped, logged every 5 s.
-    // Called before SkipEmptyFence, which it mirrors without changing its state.
-    void NoteFenceDecision(bool delay_fence, size_t committed_flushes) {
+    // Called after SkipEmptyFence, avoiding duplicate query/uncommitted checks.
+    void NoteFenceDecision(bool delay_fence, size_t committed_flushes, bool skipped) {
         static std::array<u64, 6> counts{};
         static auto since = std::chrono::steady_clock::now();
         size_t reason = 5; // would be skipped
-        if (delay_fence) {
+        if (skipped) {
+            reason = 5;
+        } else if (delay_fence) {
             reason = 0;
         } else if (committed_flushes != 0) {
             reason = 1;
         } else if constexpr (requires { query_cache.HasPendingFenceWork(); }) {
             if (skipped_fences >= 64) {
                 reason = 2;
-            } else if (query_cache.HasPendingFenceWork()) {
-                reason = 3;
+            } else if (has_uncommitted_operations.load(std::memory_order_acquire)) {
+                reason = 4;
             } else {
-                std::scoped_lock lock{uncommitted_guard};
-                reason = uncommitted_operations.empty() ? 5 : 4;
+                reason = 3;
             }
         } else {
             reason = 2;
         }
         ++counts[reason];
+        // Throttle steady_clock::now() (QueryPerformanceCounter) to ~4 checks/s.
+        if ((counts[0] + counts[1] + counts[2] + counts[3] + counts[4] + counts[5]) % 1024 != 0) {
+            return;
+        }
         const auto now = std::chrono::steady_clock::now();
         const double window = std::chrono::duration<double>(now - since).count();
         if (window < 5.0) {
@@ -466,11 +474,12 @@ private:
             if (skipped_fences >= 64 || query_cache.HasPendingFenceWork()) {
                 return false;
             }
-            {
+            if (has_uncommitted_operations.load(std::memory_order_acquire)) {
                 std::scoped_lock lock{uncommitted_guard};
                 if (!uncommitted_operations.empty()) {
                     return false;
                 }
+                has_uncommitted_operations.store(false, std::memory_order_relaxed);
             }
             ++skipped_fences;
             return true;
@@ -546,6 +555,7 @@ private:
     std::mutex guard;
     std::mutex ring_guard;
     std::mutex uncommitted_guard; ///< Guards uncommitted_operations
+    std::atomic<bool> has_uncommitted_operations{false};
     std::condition_variable cv;
 
     std::jthread fence_thread;

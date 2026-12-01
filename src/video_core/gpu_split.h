@@ -758,6 +758,10 @@ private:
     alignas(128) std::atomic<u64> back_idle_at{~u64{0}};
     /// TEST (profile_publishes): when the back last ran out of work, 0 while it runs.
     alignas(128) std::atomic<u64> back_idle_since{};
+    size_t note_cache_memory_id{};
+    u64 note_cache_map_serial{};
+    GPUVAddr note_cache_gpu_page{UINT64_MAX};
+    DAddr note_cache_dev_page{};
     std::jthread back_thread;
 };
 

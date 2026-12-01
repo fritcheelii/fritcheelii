@@ -458,6 +458,10 @@ size_t GetTotalPipelineWorkers(const Device& device) {
     }
     return std::min(max_core_threads, desired);
 #else
+    const unsigned hw_threads = std::thread::hardware_concurrency();
+    if (hw_threads > 0 && hw_threads <= 8) {
+        return std::min<size_t>(max_core_threads, 2ULL);
+    }
     return max_core_threads;
 #endif
 }
@@ -544,6 +548,16 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         subgroup_stage_bit(VK_SHADER_STAGE_MESH_BIT_EXT, Shader::Stage::Mesh)};
     if (driver_id == VK_DRIVER_ID_MESA_TURNIP) {
         supported_subgroup_stages &= ~(1u << static_cast<u32>(Shader::Stage::Geometry));
+    }
+    if (device.IsExtGraphicsPipelineLibraryEnabled() &&
+        !device.HasBrokenParallelShaderCompiling() &&
+        !device.IsKhrPipelineExecutablePropertiesEnabled()) {
+        const unsigned hw_threads = std::thread::hardware_concurrency();
+        const size_t frag_threads = (hw_threads > 0 && hw_threads <= 8) ? 1ULL : 2ULL;
+        fragment_library_workers.reset(new Common::ThreadWorker{
+            frag_threads, "VkFragmentBuilder", {}, Common::ThreadPlacement::Background});
+        LOG_INFO(Render_Vulkan, "Fast-linked graphics pipeline libraries enabled ({} worker(s))",
+                 frag_threads);
     }
     profile = Shader::Profile{
         .supported_spirv = device.SupportedSpirvVersion(),
@@ -1052,16 +1066,26 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
     const bool opt = PipelineOptEnabled();
     const u64 dispatch_idx = ++compute_dispatch_tick;
     ComputePipelineCacheEntry* entry_ptr = nullptr;
-    if (opt && last_compute_entry != nullptr && last_compute_key == key) {
-        entry_ptr = last_compute_entry;
-    } else {
+    if (opt) {
+        for (size_t i = 0; i < compute_mru.size(); ++i) {
+            if (compute_mru[i].entry != nullptr && compute_mru[i].key == key) {
+                entry_ptr = compute_mru[i].entry;
+                if (i > 0) {
+                    std::rotate(compute_mru.begin(), compute_mru.begin() + i,
+                                compute_mru.begin() + i + 1);
+                }
+                break;
+            }
+        }
+    }
+    if (entry_ptr == nullptr) {
         const auto [pair, is_new]{compute_cache.try_emplace(key)};
         entry_ptr = &pair->second;
         if (is_new) {
             *entry_ptr = CreateComputePipeline(key, shader);
         }
-        last_compute_key = key;
-        last_compute_entry = entry_ptr;
+        std::shift_right(compute_mru.begin(), compute_mru.end(), 1);
+        compute_mru[0] = {key, entry_ptr};
     }
     auto& entry{*entry_ptr};
     if (!entry.null_pointer_slots.empty() && entry.rebuilds < MaxComputeRebuilds &&
@@ -3786,7 +3810,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         scheduler, buffer_cache, texture_cache, vulkan_pipeline_cache, &shader_notify, device,
         descriptor_pool, guest_descriptor_queue, descriptor_buffer_ring, thread_worker, statistics,
         render_pass_cache, key, std::move(modules), infos, std::move(emit_stages),
-        std::move(mesh_emulation));
+        std::move(mesh_emulation), fragment_library_workers.get());
     pipeline->SetMappedPointers(std::move(mapped_pointers));
     return pipeline;
 
