@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <algorithm>
 #include <optional>
@@ -112,7 +113,9 @@ void Scheduler::CommandChunk::ExecuteAll(vk::CommandBuffer cmdbuf,
             cost->BeginCommand(sites[index]);
         }
         command->Execute(cmdbuf, upload_cmdbuf);
-        command->~Command();
+        if (command->NeedsDestroy()) {
+            command->~Command();
+        }
         command = next;
     }
     sites.clear();
@@ -829,6 +832,23 @@ bool Scheduler::UpdateRescaling(bool is_rescaling, bool mesh_layout) {
     return true;
 }
 
+bool Scheduler::UpdateRescalingWords(const u32* words, u32 count, VkShaderStageFlags stages) {
+    if (!WorkerOptEnabled() || count > state.rescaling_words.size()) {
+        state.rescaling_words_defined = false;
+        return true;
+    }
+    if (state.rescaling_words_defined && state.rescaling_words_count == count &&
+        state.rescaling_words_stages == stages &&
+        std::memcmp(state.rescaling_words.data(), words, count * sizeof(u32)) == 0) {
+        return false;
+    }
+    std::memcpy(state.rescaling_words.data(), words, count * sizeof(u32));
+    state.rescaling_words_count = count;
+    state.rescaling_words_stages = stages;
+    state.rescaling_words_defined = true;
+    return true;
+}
+
 bool Scheduler::UpdateDescriptorBufferChunk(u32 descriptor_chunk) {
     if (state.descriptor_buffer_bound && descriptor_chunk == state.descriptor_buffer_chunk) {
         return false;
@@ -1317,6 +1337,7 @@ void Scheduler::InvalidateState() {
     ++recording_epoch;
     state.graphics_pipeline = nullptr;
     state.rescaling_defined = false;
+    state.rescaling_words_defined = false;
     state.descriptor_buffer_bound = false;
     state_tracker.InvalidateCommandBufferState();
 }

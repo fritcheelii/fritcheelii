@@ -17,6 +17,7 @@
 #endif
 #include <memory>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <queue>
 #include <source_location>
@@ -212,6 +213,9 @@ public:
     /// Update the rescaling state. Returns true if the state has to be updated.
     bool UpdateRescaling(bool is_rescaling, bool mesh_layout);
 
+    /// Update the rescaling words push-constant state. Returns true if push is needed.
+    bool UpdateRescalingWords(const u32* words, u32 count, VkShaderStageFlags stages);
+
     /// Returns true when the descriptor buffer chunk has to be bound into the command buffer.
     bool UpdateDescriptorBufferChunk(u32 descriptor_chunk);
 
@@ -404,11 +408,24 @@ private:
     u64 record_serial{};    ///< Commands recorded
     u64 submitted_serial{}; ///< record_serial at the last Flush or Finish
 
+    static bool WorkerOptEnabled() {
+        static const bool enabled = [] {
+            const char* const v = std::getenv("FRITCHEELII_WORKER_OPT");
+            return v == nullptr || v[0] != '0';
+        }();
+        return enabled;
+    }
+
     class Command {
     public:
+        explicit Command(bool needs_destroy_ = true) : needs_destroy{needs_destroy_} {}
         virtual ~Command() = default;
 
         virtual void Execute(vk::CommandBuffer cmdbuf, vk::CommandBuffer upload_cmdbuf) const = 0;
+
+        bool NeedsDestroy() const noexcept {
+            return needs_destroy;
+        }
 
         Command* GetNext() const {
             return next;
@@ -420,12 +437,15 @@ private:
 
     private:
         Command* next = nullptr;
+        bool needs_destroy = true;
     };
 
     template <typename T>
     class TypedCommand final : public Command {
     public:
-        explicit TypedCommand(T&& command_) : command{std::move(command_)} {}
+        explicit TypedCommand(T&& command_)
+            : Command{!WorkerOptEnabled() || !std::is_trivially_destructible_v<T>},
+              command{std::move(command_)} {}
         ~TypedCommand() override = default;
 
         TypedCommand(TypedCommand&&) = delete;
@@ -528,6 +548,10 @@ private:
         GraphicsPipeline* graphics_pipeline = nullptr;
         bool is_rescaling = false;
         bool rescaling_defined = false;
+        std::array<u32, 8> rescaling_words{};
+        u32 rescaling_words_count{};
+        VkShaderStageFlags rescaling_words_stages{};
+        bool rescaling_words_defined = false;
         bool mesh_layout = false;
         bool needs_state_enable_refresh = false;
         u32 descriptor_buffer_chunk = 0;

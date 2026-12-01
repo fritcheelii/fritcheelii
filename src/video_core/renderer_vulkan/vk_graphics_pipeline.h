@@ -113,7 +113,8 @@ public:
         const GraphicsPipelineCacheKey& key, std::array<vk::ShaderModule, NUM_STAGES> stages,
         const std::array<const Shader::Info*, NUM_STAGES>& infos,
         std::function<std::array<vk::ShaderModule, NUM_STAGES>()> emit_stages = {},
-        std::optional<MeshEmulationSetup> mesh_emulation = std::nullopt);
+        std::optional<MeshEmulationSetup> mesh_emulation = std::nullopt,
+        Common::ThreadWorker* fragment_workers = nullptr);
 
     static std::chrono::nanoseconds TakeHoldTime() noexcept;
 
@@ -468,6 +469,8 @@ private:
     DescriptorAllocator descriptor_allocator;
     vk::PipelineLayout pipeline_layout;
     vk::DescriptorUpdateTemplate descriptor_update_template;
+    Common::ThreadWorker* fragment_workers{};
+    std::array<vk::Pipeline, 4> linked_libraries;
     vk::Pipeline pipeline;
 
     DescriptorBufferLayout descriptor_buffer_layout;

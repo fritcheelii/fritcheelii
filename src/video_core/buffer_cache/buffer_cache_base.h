@@ -116,6 +116,7 @@ struct Binding {
     BufferId buffer_id;
     u32 segment_first{};
     u32 segment_count{};
+    bool single_continuous{};
 };
 
 struct MultiRangeSegment {
@@ -757,7 +758,8 @@ private:
     [[nodiscard]] Binding StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
                                                bool native_pointer = false,
                                                bool table_pointer = false,
-                                               bool compute = false) const;
+                                               bool compute = false,
+                                               GPUVAddr* out_raw_gpu_addr = nullptr) const;
 
     void TraceTablePointer(bool compute, size_t stage, size_t ssbo_index, u32 cbuf_index,
                            u32 cbuf_offset, u32 indirect_offset, GPUVAddr holder,
@@ -878,6 +880,14 @@ private:
 
     MemoryTracker memory_tracker;
     Common::RangeSet<DAddr> uncommitted_gpu_modified_ranges;
+    std::atomic<bool> has_uncommitted_flushes{false};
+
+public:
+    [[nodiscard]] bool MayHaveUncommittedFlushes() const noexcept {
+        return has_uncommitted_flushes.load(std::memory_order_acquire);
+    }
+
+private:
 
     /// Whether GPU-written buffer ranges are copied back to guest memory at the next fence;
     /// otherwise only when something flushes them (as upstream yuzu below High GPU accuracy).
@@ -914,11 +924,13 @@ private:
         }();
         if (AsyncBufferDownloads()) {
             uncommitted_gpu_modified_ranges.Add(device_addr, size);
+            has_uncommitted_flushes.store(true, std::memory_order_release);
             return;
         }
         if (!exact) {
             if (memory_tracker.IsRegionPreflushable(device_addr, size)) {
                 uncommitted_gpu_modified_ranges.Add(device_addr, size);
+                has_uncommitted_flushes.store(true, std::memory_order_release);
             } else {
                 ArmReadTraps(device_addr, size);
             }
@@ -931,6 +943,7 @@ private:
             const DAddr upper = (std::min)(begin + length, end);
             if (lower < upper) {
                 uncommitted_gpu_modified_ranges.Add(lower, upper - lower);
+                has_uncommitted_flushes.store(true, std::memory_order_release);
                 queued += upper - lower;
             }
         });

@@ -9,6 +9,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -349,7 +350,73 @@ void Maxwell3D::ConsumeSinkImpl(Core::System& system) {
     method_sink.clear();
 }
 
+namespace {
+bool MethodOptEnabled() {
+    static const bool enabled = [] {
+        const char* const v = std::getenv("FRITCHEELII_METHOD_OPT");
+        return v == nullptr || v[0] != '0';
+    }();
+    return enabled;
+}
+
+bool FrontOptEnabled() {
+    static const bool enabled = [] {
+        const char* const v = std::getenv("FRITCHEELII_FRONT_OPT");
+        return v == nullptr || v[0] != '0';
+    }();
+    return enabled;
+}
+} // namespace
+
 bool Maxwell3D::IsFastDrawParameter(u32 method) {
+    if (MethodOptEnabled() && method < Regs::NUM_REGS) {
+        static const std::array<u8, Regs::NUM_REGS> lut = [] {
+            std::array<u8, Regs::NUM_REGS> table{};
+            constexpr u32 formats = MAXWELL3D_REG_INDEX(vertex_attrib_format);
+            constexpr u32 streams = MAXWELL3D_REG_INDEX(vertex_streams);
+            constexpr u32 stream_words = sizeof(Regs::VertexStream) / sizeof(u32);
+            constexpr u32 sizes = 0x600 / sizeof(u32);
+            constexpr u32 limits = MAXWELL3D_REG_INDEX(vertex_stream_limits);
+            constexpr u32 limit_words = sizeof(Regs::VertexStreamLimit) / sizeof(u32);
+            for (u32 m = 0; m < Regs::NUM_REGS; ++m) {
+                bool base = false;
+                switch (m) {
+                case MAXWELL3D_REG_INDEX(const_buffer.size):
+                case MAXWELL3D_REG_INDEX(const_buffer.address_high):
+                case MAXWELL3D_REG_INDEX(const_buffer.address_low):
+                case MAXWELL3D_REG_INDEX(const_buffer.offset):
+                case MAXWELL3D_REG_INDEX(global_base_vertex_index):
+                case MAXWELL3D_REG_INDEX(global_base_instance_index):
+                case MAXWELL3D_REG_INDEX(vertex_id_base):
+                case MAXWELL3D_REG_INDEX(index_buffer.start_addr_high):
+                case MAXWELL3D_REG_INDEX(index_buffer.start_addr_low):
+                case MAXWELL3D_REG_INDEX(index_buffer.limit_addr_high):
+                case MAXWELL3D_REG_INDEX(index_buffer.limit_addr_low):
+                case MAXWELL3D_REG_INDEX(index_buffer.format):
+                    base = true;
+                    break;
+                default:
+                    base = DrawManager::IsInstanceLoopMethod(m) || IsFastDrawDeltaMethod(m) ||
+                           IsFastDrawNeutralMethod(m) || IsFastDrawReportOperand(m) ||
+                           (m >= sizes && m < sizes + Regs::NumVertexArrays * 2) ||
+                           (m >= limits && m < limits + Regs::NumVertexArrays * limit_words);
+                    break;
+                }
+                const bool vb_static =
+                    base || (m >= streams && m < streams + Regs::NumVertexArrays * stream_words &&
+                             (((m - streams) % stream_words) == 1 ||
+                              ((m - streams) % stream_words) == 2));
+                const bool dyn_format = m >= formats && m < formats + Regs::NumVertexAttributes;
+                const bool dyn_stream_word0 =
+                    m >= streams && m < streams + Regs::NumVertexArrays * stream_words &&
+                    ((m - streams) % stream_words) == 0;
+                const bool vb_dynamic = vb_static || dyn_format || dyn_stream_word0;
+                table[m] = static_cast<u8>((vb_static ? 1u : 0u) | (vb_dynamic ? 2u : 0u));
+            }
+            return table;
+        }();
+        return (lut[method] & (VideoCommon::Nx2FastDraw::g_vertex_streams_dynamic ? 2u : 1u)) != 0;
+    }
     switch (method) {
     case MAXWELL3D_REG_INDEX(const_buffer.size):
     case MAXWELL3D_REG_INDEX(const_buffer.address_high):
@@ -718,12 +785,12 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
         }
         return;
     }
-    std::array<u32, 64> values;
     const bool replay = shadow_state.shadow_ram_control == Regs::ShadowRamControl::Replay;
-    for (u32 i = 0; i < count; ++i) {
-        values[i] = replay ? shadow_state.reg_array[methods[i]] : arguments[i];
-    }
     if (perf_verify) {
+        std::array<u32, 64> values;
+        for (u32 i = 0; i < count; ++i) {
+            values[i] = replay ? shadow_state.reg_array[methods[i]] : arguments[i];
+        }
         for (u32 i = 0; i < count; ++i) {
             CallMethod(system, methods[i], arguments[i], true);
         }
@@ -750,6 +817,30 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
     // Counted and timed as CallMethod counts and times each word (EDEN_NX2_GPU_PROFILE).
     const VideoCommon::Nx2Profile::SampledScope scope{VideoCommon::Nx2Profile::Zone::Method, count};
     const bool profile = VideoCommon::Nx2Profile::Enabled();
+    if (MethodOptEnabled() && !profile && !replay) {
+        if (draw_manager.HasDeferredDraw()) [[unlikely]] {
+            draw_manager.DrawDeferred(*this, true);
+        }
+        for (u32 i = 0; i < count; ++i) {
+            const u32 m = methods[i];
+            const u32 arg = ProcessShadowRam(m, arguments[i]);
+            regs.reg_array[m] = arg;
+            for (const auto& table : dirty.tables) {
+                dirty.flags[table[m]] = true;
+            }
+        }
+        const VideoCommon::Nx2Profile::FineScope upload_scope{VideoCommon::Nx2Profile::Zone::CbUpload};
+        if (VideoCommon::Nx2FastDraw::Enabled()) {
+            NoteFastDrawConstantData(address + offset, address + offset + bytes);
+        }
+        memory_manager.WriteWordsCached(address + offset, arguments, count);
+        regs.const_buffer.offset += static_cast<u32>(bytes);
+        return;
+    }
+    std::array<u32, 64> values;
+    for (u32 i = 0; i < count; ++i) {
+        values[i] = replay ? shadow_state.reg_array[methods[i]] : arguments[i];
+    }
     // As CallMethodFast for each word: the first may issue a deferred draw, before any upload.
     for (u32 i = 0; i < count; ++i) {
         if (profile) [[unlikely]] {
@@ -1791,7 +1882,9 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
     split.MultiMethod(this, method, base_start, amount, methods_pending, nullptr,
                       VideoCommon::GpuSplit::Writes::Noted);
     fs.sink_pending = false; // The back consumes the sink before a run.
-    FrontNoteWrites(split, fs, method, amount);
+    if (!FrontOptEnabled() || fs.draw_pending || execution_mask[method]) {
+        FrontNoteWrites(split, fs, method, amount);
+    }
     if (method == MAXWELL3D_REG_INDEX(report_semaphore.query) && amount != 0) {
         FrontNoteReport(split, fs);
     }

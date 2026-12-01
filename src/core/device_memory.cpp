@@ -5,7 +5,15 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <mutex>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 #include "common/logging.h"
 #include "common/thread.h"
@@ -40,10 +48,25 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
     using namespace std::chrono_literals;
     Common::SetCurrentThreadName("ZeroTrim");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
-    constexpr size_t Busy = size_t{64} << 20;
+    const bool low_ram = [] {
+        if (const char* const v = std::getenv("FRITCHEELII_LOW_RAM_OPT")) {
+            if (v[0] == '0') {
+                return false;
+            }
+            if (v[0] == '1') {
+                return true;
+            }
+        }
+        MEMORYSTATUSEX mem{};
+        mem.dwLength = sizeof(mem);
+        return GlobalMemoryStatusEx(&mem) && mem.ullTotalPhys <= 17ULL * 1024 * 1024 * 1024;
+    }();
+    const size_t busy_bytes = low_ram ? (size_t{32} << 20) : (size_t{64} << 20);
+    const std::chrono::seconds base_interval = low_ram ? 3s : 5s;
+    const std::chrono::seconds max_interval = low_ram ? 30s : 60s;
     std::mutex mutex;
     std::condition_variable_any wake;
-    std::chrono::seconds interval = 5s;
+    std::chrono::seconds interval = base_interval;
     while (true) {
         {
             std::unique_lock lock{mutex};
@@ -57,11 +80,11 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - start)
                             .count();
-        if (trimmed < Busy) {
-            interval = (std::min)(interval * 2, std::chrono::seconds{60});
+        if (trimmed < busy_bytes) {
+            interval = (std::min)(interval * 2, max_interval);
             continue;
         }
-        interval = 5s;
+        interval = base_interval;
         LOG_INFO(HW_Memory,
                  "Trimmed {} MiB of all-zero guest pages out of {} MiB resident in {} ms; the kernel "
                  "zero-filled {} MiB so far",

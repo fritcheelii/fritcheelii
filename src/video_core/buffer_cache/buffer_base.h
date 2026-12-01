@@ -129,6 +129,14 @@ public:
         write_tick = write_tick_;
     }
 
+    u64 GetLruTick() const noexcept {
+        return lru_tick;
+    }
+
+    void SetLruTick(u64 lru_tick_) noexcept {
+        lru_tick = lru_tick_;
+    }
+
 private:
     VAddr cpu_addr = 0;
     BufferFlagBits flags{};
@@ -136,6 +144,7 @@ private:
     size_t lru_id = SIZE_MAX;
     size_t size_bytes = 0;
     u64 write_tick = 0;
+    u64 lru_tick = 0;
 };
 
 } // namespace VideoCommon

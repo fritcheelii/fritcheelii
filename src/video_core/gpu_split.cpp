@@ -48,6 +48,14 @@ void Pause() {
 #endif
 }
 
+bool IsLowThreadCpu() noexcept {
+    static const bool low = [] {
+        const unsigned hw = std::thread::hardware_concurrency();
+        return hw > 0 && hw <= 8;
+    }();
+    return low;
+}
+
 [[maybe_unused]] std::atomic<u32> g_back_thread_id{};
 
 /// TEST: an engine's name, by the class it was bound as (MethodEndingAt).
@@ -414,6 +422,28 @@ void GpuSplit::NoteWriteAt(const Tegra::MemoryManager& memory, GPUVAddr address,
         });
         return;
     }
+    static const bool front_opt = [] {
+        const char* const v = std::getenv("FRITCHEELII_FRONT_OPT");
+        return v == nullptr || v[0] != '0';
+    }();
+    if (front_opt && (address & 0xfff) + size <= 0x1000) {
+        const GPUVAddr page = address & ~GPUVAddr{0xfff};
+        const size_t mem_id = memory.GetID();
+        const u64 serial = memory.MapSerial();
+        if (mem_id == note_cache_memory_id && serial == note_cache_map_serial &&
+            page == note_cache_gpu_page) {
+            NoteDeviceWriteAt(note_cache_dev_page + (address & 0xfff), size, position);
+            return;
+        }
+        if (const auto device = memory.GpuToCpuAddress(page)) {
+            note_cache_memory_id = mem_id;
+            note_cache_map_serial = serial;
+            note_cache_gpu_page = page;
+            note_cache_dev_page = *device;
+            NoteDeviceWriteAt(*device + (address & 0xfff), size, position);
+        }
+        return;
+    }
     ForEachDeviceRange(memory, address, size, [this, position](DAddr device, u64 bytes) {
         NoteDeviceWriteAt(device, bytes, position);
     });
@@ -538,7 +568,8 @@ bool GpuSplit::WaitFor(u64 target, DrainSite site) {
 }
 
 void GpuSplit::Backoff(u32 spins, u64 target) {
-    if (spins < 16384) {
+    const u32 max_spins = IsLowThreadCpu() ? 2048U : 16384U;
+    if (spins < max_spins) {
         Pause();
         return;
     }
@@ -782,7 +813,8 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                 back_idle_since.store(Nx2Profile::Ticks(), std::memory_order_relaxed);
             }
             // The front usually sends more within microseconds: spin briefly before sleeping.
-            for (u32 spins = 0; spins < 8192 && available == read_position &&
+            const u32 max_spins = IsLowThreadCpu() ? 1024U : 8192U;
+            for (u32 spins = 0; spins < max_spins && available == read_position &&
                                 !hook_requested.load(std::memory_order_relaxed) &&
                                 !tick_requested.load(std::memory_order_relaxed);
                  ++spins) {

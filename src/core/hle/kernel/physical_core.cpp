@@ -8,6 +8,9 @@
 #include <cstdlib>
 #include <thread>
 #include <vector>
+#if defined(_M_X64) || defined(__x86_64__)
+#include <immintrin.h>
+#endif
 #include "common/fritchii_jit_list.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -270,7 +273,12 @@ void PhysicalCore::Idle(KernelCore& kernel) {
         spin_us = 0;
 #else
         const KProcess* process = kernel.ApplicationProcess();
-        spin_us = process != nullptr && process->IsSwitch2() ? 100 : 0;
+        if (process != nullptr && process->IsSwitch2()) {
+            static const unsigned hw_threads = std::thread::hardware_concurrency();
+            spin_us = (hw_threads > 0 && hw_threads <= 8) ? 15 : 100;
+        } else {
+            spin_us = 0;
+        }
 #endif
     }
     const auto spin = std::chrono::microseconds{spin_us};
@@ -278,6 +286,11 @@ void PhysicalCore::Idle(KernelCore& kernel) {
         const auto deadline = std::chrono::steady_clock::now() + spin;
         while (!m_is_interrupted.load(std::memory_order_acquire) &&
                std::chrono::steady_clock::now() < deadline) {
+#if defined(_M_X64) || defined(__x86_64__)
+            for (int p = 0; p < 8; ++p) {
+                _mm_pause();
+            }
+#endif
             std::this_thread::yield();
         }
     }

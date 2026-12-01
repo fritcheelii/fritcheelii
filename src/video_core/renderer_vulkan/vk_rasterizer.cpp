@@ -535,6 +535,11 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
             return full(FullDraw::VertexInput);
         }
     }
+    static const bool handle_data_rescue = [] {
+        const char* const v = std::getenv("FRITCHEELII_HANDLE_DATA_RESCUE");
+        return v == nullptr || v[0] != '0';
+    }();
+    bool handles_verified_same = false;
     const auto& handles = draw.pipeline->HandleConstantBuffers();
     for (size_t stage = 0; stage < handles.size() && !delta.Empty(); ++stage) {
         if ((delta.binds[stage] & handles[stage]) != 0) {
@@ -554,7 +559,15 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
             if (delta.Reaches(cbuf.address + begin, end - begin, spans)) {
                 if (delta.ReachesWords(cbuf.address, draw.pipeline->HandleWords(stage, slot),
                                        spans)) {
-                    return full(FullDraw::HandleData);
+                    if (!handle_data_rescue || !reusable_handle_words_valid) {
+                        return full(FullDraw::HandleData);
+                    }
+                    if (!handles_verified_same) {
+                        if (!HandleWordsUnchanged(*draw.pipeline)) {
+                            return full(FullDraw::HandleData);
+                        }
+                        handles_verified_same = true;
+                    }
                 }
                 taken_delta.no_uniform_keeps = true;
             }
@@ -593,7 +606,8 @@ bool RasterizerVulkan::DeltaStillHolds(u64 serial, u64 map_serial) {
 }
 
 void RasterizerVulkan::NoteResolvedDraw(GraphicsPipeline* pipeline, bool is_indexed,
-                                        bool is_indirect, u64 serial, u64 map_serial) {
+                                        bool is_indirect, u64 serial, u64 map_serial,
+                                        bool is_delta) {
     const auto& draw_state = maxwell3d->draw_manager.draw_state;
     const auto topology = draw_state.topology;
     const auto ineligible = [&]() -> std::optional<Ineligible> {
@@ -627,6 +641,59 @@ void RasterizerVulkan::NoteResolvedDraw(GraphicsPipeline* pipeline, bool is_inde
         .topology = topology,
         .is_indexed = is_indexed,
     };
+    if (pipeline->TakesDeltaDraws()) {
+        if (!is_delta || !reusable_handle_words_valid) {
+            SnapshotHandleWords(*pipeline);
+        }
+    } else {
+        reusable_handle_words_valid = false;
+    }
+}
+
+void RasterizerVulkan::SnapshotHandleWords(const GraphicsPipeline& pipeline) {
+    reusable_handle_words.clear();
+    const auto& handles = pipeline.HandleConstantBuffers();
+    for (size_t stage = 0; stage < handles.size(); ++stage) {
+        if (handles[stage] == 0) {
+            continue;
+        }
+        const auto& cbufs = maxwell3d->state.shader_stages[stage].const_buffers;
+        for (u32 mask = handles[stage]; mask != 0; mask &= mask - 1) {
+            const u32 slot = std::countr_zero(mask);
+            const GPUVAddr base = cbufs[slot].address;
+            for (const auto& [first, second] : pipeline.HandleWords(stage, slot)) {
+                for (u32 off = first; off + sizeof(u32) <= second; off += sizeof(u32)) {
+                    reusable_handle_words.push_back(gpu_memory->Read<u32>(base + off));
+                }
+            }
+        }
+    }
+    reusable_handle_words_valid = true;
+}
+
+bool RasterizerVulkan::HandleWordsUnchanged(const GraphicsPipeline& pipeline) const {
+    size_t idx = 0;
+    const auto& handles = pipeline.HandleConstantBuffers();
+    for (size_t stage = 0; stage < handles.size(); ++stage) {
+        if (handles[stage] == 0) {
+            continue;
+        }
+        const auto& cbufs = maxwell3d->state.shader_stages[stage].const_buffers;
+        for (u32 mask = handles[stage]; mask != 0; mask &= mask - 1) {
+            const u32 slot = std::countr_zero(mask);
+            const GPUVAddr base = cbufs[slot].address;
+            for (const auto& [first, second] : pipeline.HandleWords(stage, slot)) {
+                for (u32 off = first; off + sizeof(u32) <= second; off += sizeof(u32)) {
+                    if (idx >= reusable_handle_words.size() ||
+                        gpu_memory->Read<u32>(base + off) != reusable_handle_words[idx]) {
+                        return false;
+                    }
+                    ++idx;
+                }
+            }
+        }
+    }
+    return idx == reusable_handle_words.size();
 }
 
 void RasterizerVulkan::ReportFastDraws() {
@@ -1251,7 +1318,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func, bool is_in
     {
         Profile::Scope scope{Profile::Zone::DynamicState};
         UpdateOcarinaJitter();
-        UpdateDynamicStates(pipeline);
+        UpdateDynamicStates(pipeline, path == DrawPath::Delta);
     }
 
     {
@@ -1330,7 +1397,8 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func, bool is_in
     }
 #endif
     if (fast_draw_on) {
-        NoteResolvedDraw(pipeline, is_indexed, is_indirect, draw_serial, draw_map_serial);
+        NoteResolvedDraw(pipeline, is_indexed, is_indirect, draw_serial, draw_map_serial,
+                         path == DrawPath::Delta);
         const size_t index = static_cast<size_t>(path);
         fast_draw_stats.prepare_ns[index] += Profile::Now() - fast_draw_start;
         ++fast_draw_stats.prepare_draws[index];
@@ -2258,9 +2326,10 @@ void RasterizerVulkan::Clear(u32 layer_count) {
                               !can_defer_clear && regs.zpass_pixel_count_enable);
     UpdateViewportsState(regs);
 
-    const u32 color_attachment = regs.clear_surface.RT;
-    if (use_color && framebuffer->HasAspectColorBit(color_attachment)) {
-        const auto format = VideoCore::Surface::PixelFormatFromRenderTargetFormat(regs.rt[color_attachment].format);
+    const std::optional<u32> color_attachment = framebuffer->ColorAttachment(regs.clear_surface.RT);
+    if (use_color && color_attachment && framebuffer->HasAspectColorBit(regs.clear_surface.RT)) {
+        const auto format = VideoCore::Surface::PixelFormatFromRenderTargetFormat(
+            regs.rt[regs.clear_surface.RT].format);
         bool is_integer = IsPixelFormatInteger(format);
         bool is_signed = IsPixelFormatSignedInteger(format);
         size_t int_size = PixelComponentSizeBitsInteger(format);
@@ -2277,12 +2346,13 @@ void RasterizerVulkan::Clear(u32 layer_count) {
 
         if (color_full_channels) {
             if (can_defer_clear) {
-                scheduler.DeferColorClear(framebuffer, color_attachment, clear_value);
+                scheduler.DeferColorClear(framebuffer, regs.clear_surface.RT, clear_value);
             } else {
-                scheduler.Record([color_attachment, clear_value, clear_rect](vk::CommandBuffer cmdbuf) {
+                scheduler.Record([attachment_index = *color_attachment, clear_value,
+                                  clear_rect](vk::CommandBuffer cmdbuf) {
                     const VkClearAttachment attachment{
                         .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                        .colorAttachment = color_attachment,
+                        .colorAttachment = attachment_index,
                         .clearValue = clear_value,
                     };
                     cmdbuf.ClearAttachments(attachment, clear_rect);
@@ -2380,9 +2450,11 @@ void RasterizerVulkan::DispatchCompute() {
 #ifdef NX2_OCARINA_UPSCALE
     // With an FSR preset the game upscales by another ratio with another shader: any pass may be
     // it, and TryOcarinaDlss tells by its images (one scene-size input, one larger output).
-    const bool can_replace = OcarinaDlssEnabled() &&
-                             (pipeline->CanReplaceOcarinaUpscale() || OcarinaFsrPresetActive()) &&
-                             !indirect_address && !list_slot && !frame_dump.Capturing();
+    const bool can_replace =
+        OcarinaDlssEnabled() &&
+        (pipeline->CanReplaceOcarinaUpscale() ||
+         (OcarinaFsrPresetActive() && pipeline->CanBeOotFsrPreset())) &&
+        !indirect_address && !list_slot && !frame_dump.Capturing();
 #else
     constexpr bool can_replace = false;
 #endif
@@ -2569,10 +2641,12 @@ void RasterizerVulkan::DispatchCompute() {
             TextureCacheRuntime::CopyByteAddressedShadow(cmdbuf, *byte_addressed_shadow, true);
         }
     });
-    if (can_replace) {
+#ifdef NX2_OCARINA_UPSCALE
+    if (replacement != nullptr) {
         // The deferred native binding may follow DLSS's command buffer bindings.
         scheduler.InvalidateState();
     }
+#endif
     buffer_cache.NoteWorkRecorded(true);
     SubmitNx2ListCopies();
     publish_collision_map();
@@ -2824,7 +2898,7 @@ bool RasterizerVulkan::HoldsQueries(DAddr addr, u64 size) {
 
 VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64 size) {
     std::optional<VideoCore::RasterizerDownloadArea> texture_area;
-    {
+    if (texture_cache.page_filter.Any(addr, size)) {
         std::scoped_lock lock{texture_cache.mutex};
         texture_area = texture_cache.GetFlushArea(addr, size);
     }
@@ -2838,7 +2912,9 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
         texture_area->source = VideoCore::DownloadAreaSource::TextureCache;
         return *texture_area;
     }
-    if (buffer_cache.FlushesOnCpuRead()) {
+    if (buffer_cache.FlushesOnCpuRead() &&
+        (!Tegra::g_nx2_ampere.load(std::memory_order_relaxed) ||
+         Tegra::Nx2MayBeGpuWritten(addr, size))) {
         std::scoped_lock lock{buffer_cache.mutex};
         auto area = buffer_cache.GetFlushArea(addr, size);
         if (area) {
@@ -2928,23 +3004,56 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
             return true;
         }
     }
-    {
+    if (texture_cache.page_filter.Any(addr, size)) {
         std::scoped_lock lock{texture_cache.mutex};
         texture_cache.WriteMemory(addr, size);
     }
-    pipeline_cache.InvalidateRegion(addr, size);
+    if (pipeline_cache.page_filter.Any(addr, size)) {
+        pipeline_cache.InvalidateRegion(addr, size);
+    }
     return false;
 }
 
 void RasterizerVulkan::OnCacheInvalidations(std::span<const std::pair<DAddr, u64>> ranges) {
+    if (ranges.empty()) {
+        return;
+    }
+    const auto any = [&](const VideoCommon::PageFilter& filter) {
+        for (const auto& [addr, size] : ranges) {
+            if (addr != 0 && size != 0 && filter.Any(addr, size)) {
+                return true;
+            }
+        }
+        return false;
+    };
     // Out of the GPU-written ranges first: applying one write downloads the GPU's bytes elsewhere
     // on its pages (WriteMemory), which would write over the next collected write.
     {
         std::scoped_lock lock{buffer_cache.mutex};
         buffer_cache.ClaimCpuWrites(ranges);
     }
-    for (const auto& [addr, size] : ranges) {
-        OnCacheInvalidation(addr, size);
+    if (any(texture_cache.page_filter)) {
+        std::scoped_lock lock{texture_cache.mutex};
+        for (const auto& [addr, size] : ranges) {
+            if (addr != 0 && size != 0) {
+                texture_cache.WriteMemory(addr, size);
+            }
+        }
+    }
+    {
+        std::scoped_lock lock{buffer_cache.mutex};
+        for (const auto& [addr, size] : ranges) {
+            if (addr != 0 && size != 0) {
+                buffer_cache.WriteMemory(addr, size);
+            }
+        }
+    }
+    if (any(pipeline_cache.page_filter)) {
+        for (const auto& [addr, size] : ranges) {
+            if (addr != 0 && size != 0) {
+                pipeline_cache.InvalidateRegion(addr, size);
+            }
+        }
     }
 }
 
@@ -5520,14 +5629,26 @@ bool AccelerateDMA::BufferToImage(const Tegra::DMA::ImageCopy& copy_info,
     return DmaBufferImageCopy<true>(copy_info, buffer_operand, image_operand);
 }
 
-void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
+void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline, bool is_delta) {
+    static const bool delta_dyn_opt = [] {
+        const char* const v = std::getenv("FRITCHEELII_DELTA_DYN_OPT");
+        return v == nullptr || v[0] != '0';
+    }();
     auto& regs = maxwell3d->regs;
+    if (is_delta && delta_dyn_opt) {
+        if (device.IsExtVertexInputDynamicStateSupported() && pipeline != nullptr &&
+            pipeline->HasDynamicVertexInput()) {
+            UpdateVertexInput(regs);
+        }
+        return;
+    }
     auto& flags = maxwell3d->dirty.flags;
     // A mesh emulation pipeline has static input assembly and vertex input. Binding it replaces
     // that dynamic state, so leave it to the next regular draw to set again.
     const bool emulated_mesh{pipeline != nullptr && pipeline->IsEmulatedMesh()};
     if (emulated_mesh) {
         state_tracker.InvalidateInputState();
+        last_vertex_input_valid = false;
     }
     const auto topology = maxwell3d->draw_manager.draw_state.topology;
     const bool topology_changed = !emulated_mesh && state_tracker.ChangePrimitiveTopology(topology);
@@ -6332,7 +6453,25 @@ void RasterizerVulkan::UpdateBlending(Tegra::Engines::Maxwell3D::Regs& regs,
     // recorded again whenever the bound pipeline outputs a different set of components.
     const u32 color_output_mask = pipeline ? pipeline->ColorOutputMask() : ~0U;
     const bool color_output_changed = color_output_mask != last_color_output_mask;
-    if (!state_tracker.TouchBlending() && !color_output_changed) {
+    u64 target_formats = 0;
+    for (size_t index = 0; index < Maxwell::NumRenderTargets; index++) {
+        target_formats |= u64{static_cast<u32>(regs.rt[index].format)} << (index * 8);
+    }
+    bool targets_changed = false;
+    if (target_formats != last_target_formats) {
+        last_target_formats = target_formats;
+        u32 integer_targets = 0;
+        for (size_t index = 0; index < Maxwell::NumRenderTargets; index++) {
+            if (regs.rt[index].format != Tegra::RenderTargetFormat::NONE &&
+                IsPixelFormatInteger(VideoCore::Surface::PixelFormatFromRenderTargetFormat(
+                    regs.rt[index].format))) {
+                integer_targets |= 1U << index;
+            }
+        }
+        targets_changed = integer_targets != last_integer_targets;
+        last_integer_targets = integer_targets;
+    }
+    if (!state_tracker.TouchBlending() && !color_output_changed && !targets_changed) {
         return;
     }
 
@@ -6361,15 +6500,10 @@ void RasterizerVulkan::UpdateBlending(Tegra::Engines::Maxwell3D::Regs& regs,
         });
     }
 
-    if (state_tracker.TouchBlendEnable()) {
+    if (state_tracker.TouchBlendEnable() || targets_changed) {
         std::array<VkBool32, Maxwell::NumRenderTargets> setup_enables{};
         for (size_t index = 0; index < Maxwell::NumRenderTargets; index++) {
-            bool is_integer = false;
-            if (regs.rt[index].format != Tegra::RenderTargetFormat::NONE) {
-                const auto format =
-                    VideoCore::Surface::PixelFormatFromRenderTargetFormat(regs.rt[index].format);
-                is_integer = IsPixelFormatInteger(format);
-            }
+            const bool is_integer = ((last_integer_targets >> index) & 1) != 0;
             setup_enables[index] =
                 (!is_integer && regs.blend.enable[index] != 0) ? VK_TRUE : VK_FALSE;
         }
@@ -6445,6 +6579,10 @@ void RasterizerVulkan::UpdateStencilTestEnable(Tegra::Engines::Maxwell3D::Regs& 
 }
 
 void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) {
+    static const bool delta_dyn_opt = [] {
+        const char* const v = std::getenv("FRITCHEELII_DELTA_DYN_OPT");
+        return v == nullptr || v[0] != '0';
+    }();
     auto& dirty{maxwell3d->dirty.flags};
     const bool vertex_input_dirty = dirty[Dirty::VertexInput];
     const bool vertex_buffers_dirty = dirty[VideoCommon::Dirty::VertexBuffers];
@@ -6453,9 +6591,6 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
     }
     dirty[Dirty::VertexInput] = false;
 
-    boost::container::static_vector<VkVertexInputBindingDescription2EXT, 32> bindings;
-    boost::container::static_vector<VkVertexInputAttributeDescription2EXT, 32> attributes;
-
     const u32 max_attributes =
         static_cast<u32>(std::min<size_t>(Maxwell::NumVertexAttributes,
                                           device.GetMaxVertexInputAttributes()));
@@ -6463,6 +6598,27 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
         static_cast<u32>(std::min<size_t>(Maxwell::NumVertexArrays,
                                           device.GetMaxVertexInputBindings()));
 
+    const u64 current_epoch = scheduler.RecordingEpoch();
+    const bool cache_epoch_valid =
+        delta_dyn_opt && last_vertex_input_valid && last_vertex_input_epoch == current_epoch;
+    if (cache_epoch_valid && !vertex_input_dirty) {
+        bool stride_or_repack_changed = false;
+        for (u32 binding = 0; binding < max_bindings; ++binding) {
+            const bool repacked = buffer_cache_runtime.IsVertexRepacked(binding);
+            const u32 stride = repacked ? 72U : regs.vertex_streams[binding].stride.Value();
+            const bool was_repacked = ((last_vi_repack_mask >> binding) & 1U) != 0;
+            if (stride != last_vi_strides[binding] || repacked != was_repacked) {
+                stride_or_repack_changed = true;
+                break;
+            }
+        }
+        if (!stride_or_repack_changed) {
+            return;
+        }
+    }
+
+    boost::container::static_vector<VkVertexInputBindingDescription2EXT, 32> bindings;
+    boost::container::static_vector<VkVertexInputAttributeDescription2EXT, 32> attributes;
 
     for (u32 index = 0; index < max_attributes; ++index) {
         const Maxwell::VertexAttribute attribute{regs.vertex_attrib_format[index]};
@@ -6481,18 +6637,26 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
         });
     }
 
+    u32 repack_mask = 0;
     for (u32 binding = 0; binding < max_bindings; ++binding) {
         const auto& input_binding{regs.vertex_streams[binding]};
         const bool is_instanced{regs.vertex_stream_instances.IsInstancingEnabled(binding)};
+        const bool repacked = buffer_cache_runtime.IsVertexRepacked(binding);
+        const u32 stride = repacked ? 72U : input_binding.stride.Value();
+        last_vi_strides[binding] = stride;
+        if (repacked) {
+            repack_mask |= (1U << binding);
+        }
         bindings.push_back({
             .sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT,
             .pNext = nullptr,
             .binding = binding,
-            .stride = buffer_cache_runtime.IsVertexRepacked(binding) ? 72U : input_binding.stride.Value(),
+            .stride = stride,
             .inputRate = is_instanced ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX,
             .divisor = is_instanced ? input_binding.frequency : 1,
         });
     }
+    last_vi_repack_mask = repack_mask;
 
     for (size_t index = 0; index < Maxwell::NumVertexAttributes; ++index) {
         dirty[Dirty::VertexAttribute0 + index] = false;
@@ -6500,6 +6664,19 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
     for (size_t index = 0; index < Maxwell::NumVertexArrays; ++index) {
         dirty[Dirty::VertexBinding0 + index] = false;
     }
+
+    if (cache_epoch_valid && bindings.size() == last_vi_bindings.size() &&
+        attributes.size() == last_vi_attributes.size() &&
+        std::memcmp(bindings.data(), last_vi_bindings.data(),
+                    bindings.size() * sizeof(VkVertexInputBindingDescription2EXT)) == 0 &&
+        std::memcmp(attributes.data(), last_vi_attributes.data(),
+                    attributes.size() * sizeof(VkVertexInputAttributeDescription2EXT)) == 0) {
+        return;
+    }
+    last_vi_bindings = bindings;
+    last_vi_attributes = attributes;
+    last_vertex_input_epoch = current_epoch;
+    last_vertex_input_valid = true;
 
     scheduler.Record([bindings, attributes](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetVertexInputEXT(bindings, attributes);
@@ -6530,6 +6707,7 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
     query_cache.BindToChannel(channel_id);
     state_tracker.ChangeChannel(channel);
     state_tracker.InvalidateState();
+    last_vertex_input_valid = false;
 }
 
 void RasterizerVulkan::ReleaseChannel(s32 channel_id) {

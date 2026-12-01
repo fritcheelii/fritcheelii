@@ -855,7 +855,9 @@ std::span<GPUDirtyMemoryManager> System::GetGPUDirtyMemoryManager() {
 
 void System::GatherGPUDirtyMemory(std::function<void(PAddr, size_t)>& callback) {
     for (auto& manager : impl->gpu_dirty_memory_managers) {
-        manager.Gather(callback);
+        if (manager.MayHavePending()) {
+            manager.Gather(callback);
+        }
     }
 }
 

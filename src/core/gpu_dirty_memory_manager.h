@@ -85,6 +85,12 @@ public:
         front_buffer.clear();
     }
 
+    /// False when Gather would find nothing. Every Collect that adds a write leaves its transform
+    /// in `current`, and only Gather, which takes back_buffer too, empties `current` again.
+    [[nodiscard]] bool MayHavePending() const {
+        return current.load(std::memory_order_acquire).mask != 0;
+    }
+
     /// Returns true when collected writes not yet gathered overlap [address, address + size).
     bool Overlaps(PAddr address, size_t size) {
         const PAddr end = address + size;

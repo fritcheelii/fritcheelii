@@ -6,9 +6,10 @@
 
 #pragma once
 
-#include <deque>
+#include <array>
 #include <memory>
 #include <type_traits>
+#include <vector>
 
 #include "common/common_types.h"
 
@@ -32,7 +33,7 @@ public:
 
     size_t Insert(ObjectType obj, TickType tick) {
         const auto new_id = Build();
-        auto& item = item_pool[new_id];
+        auto& item = At(new_id);
         item.obj = obj;
         item.tick = tick;
         Attach(item);
@@ -40,7 +41,7 @@ public:
     }
 
     void Touch(size_t id, TickType tick) {
-        auto& item = item_pool[id];
+        auto& item = At(id);
         if (item.tick >= tick) {
             return;
         }
@@ -54,11 +55,11 @@ public:
 
     /// The tick an item was last touched at.
     [[nodiscard]] TickType LastTick(size_t id) const {
-        return item_pool[id].tick;
+        return At(id).tick;
     }
 
     void Free(size_t id) {
-        auto& item = item_pool[id];
+        auto& item = At(id);
         Detach(item);
         item.prev = nullptr;
         item.next = nullptr;
@@ -87,17 +88,30 @@ public:
     }
 
 private:
+    static constexpr size_t CHUNK_SIZE = 256;
+
+    Item& At(size_t id) noexcept {
+        return (*chunks[id / CHUNK_SIZE])[id % CHUNK_SIZE];
+    }
+
+    const Item& At(size_t id) const noexcept {
+        return (*chunks[id / CHUNK_SIZE])[id % CHUNK_SIZE];
+    }
+
     size_t Build() {
         if (free_items.empty()) {
-            const size_t item_id = item_pool.size();
-            auto& item = item_pool.emplace_back();
+            const size_t item_id = item_count++;
+            if (item_id / CHUNK_SIZE >= chunks.size()) {
+                chunks.push_back(std::make_unique<std::array<Item, CHUNK_SIZE>>());
+            }
+            auto& item = At(item_id);
             item.next = nullptr;
             item.prev = nullptr;
             return item_id;
         }
-        const size_t item_id = free_items.front();
-        free_items.pop_front();
-        auto& item = item_pool[item_id];
+        const size_t item_id = free_items.back();
+        free_items.pop_back();
+        auto& item = At(item_id);
         item.next = nullptr;
         item.prev = nullptr;
         return item_id;
@@ -138,8 +152,9 @@ private:
         }
     }
 
-    std::deque<Item> item_pool;
-    std::deque<size_t> free_items;
+    std::vector<std::unique_ptr<std::array<Item, CHUNK_SIZE>>> chunks;
+    size_t item_count{};
+    std::vector<size_t> free_items;
     Item* first_item{};
     Item* last_item{};
 };

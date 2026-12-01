@@ -234,7 +234,7 @@ private:
 
     /// Records the dynamic state of the draw being prepared with `pipeline` (null for
     /// DrawTexture's blit).
-    void UpdateDynamicStates(const GraphicsPipeline* pipeline);
+    void UpdateDynamicStates(const GraphicsPipeline* pipeline, bool is_delta = false);
 
     void HandleTransformFeedback();
 
@@ -444,6 +444,8 @@ private:
     bool mesh_draw{}; ///< the draw being prepared uses a task/mesh pipeline
     /// Fragment output components the dynamic color write mask was last recorded with
     u32 last_color_output_mask{};
+    u64 last_target_formats{~u64{0}};
+    u32 last_integer_targets{};
     VideoCommon::OotNetwork::BypassState oot_network_bypass;
     u32 mesh_emulation_groups{};             ///< mesh workgroups of the emulated draw
     u32 mesh_emulation_vertices_per_group{}; ///< 0 unless the draw is an emulated mesh draw
@@ -556,8 +558,19 @@ private:
     /// map_serial as read then), and the images it samples need no preparing.
     bool DeltaStillHolds(u64 serial, u64 map_serial);
     void NoteResolvedDraw(GraphicsPipeline* pipeline, bool is_indexed, bool is_indirect, u64 serial,
-                          u64 map_serial);
+                          u64 map_serial, bool is_delta = false);
+    void SnapshotHandleWords(const GraphicsPipeline& pipeline);
+    [[nodiscard]] bool HandleWordsUnchanged(const GraphicsPipeline& pipeline) const;
     void ReportFastDraws();
+
+    std::vector<u32> reusable_handle_words;
+    bool reusable_handle_words_valid{false};
+    u64 last_vertex_input_epoch{};
+    bool last_vertex_input_valid{false};
+    u32 last_vi_repack_mask{};
+    std::array<u32, Maxwell::NumVertexArrays> last_vi_strides{};
+    boost::container::static_vector<VkVertexInputBindingDescription2EXT, 32> last_vi_bindings;
+    boost::container::static_vector<VkVertexInputAttributeDescription2EXT, 32> last_vi_attributes;
     ReusableDraw reusable_draw;
     ReusableDraw taken_draw; ///< The draw TakeReusableDraw last returned the pipeline of
     /// Device memory of the constant buffers TakeReusableDraw checks for texture handle writes.

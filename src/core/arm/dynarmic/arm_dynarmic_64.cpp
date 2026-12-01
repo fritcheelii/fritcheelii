@@ -6,6 +6,17 @@
 
 #include <atomic>
 #include <cstdlib>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#include <unistd.h>
+#endif
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>
 #endif
@@ -23,6 +34,37 @@
 namespace Core {
 
 using namespace Common::Literals;
+
+namespace {
+bool IsLowRamHost() {
+    static const bool low_ram = [] {
+        if (const char* const v = std::getenv("FRITCHEELII_LOW_RAM_OPT")) {
+            if (v[0] == '0') {
+                return false;
+            }
+            if (v[0] == '1') {
+                return true;
+            }
+        }
+        constexpr u64 low_ram_threshold = 17ULL * 1024 * 1024 * 1024;
+#ifdef _WIN32
+        MEMORYSTATUSEX mem{};
+        mem.dwLength = sizeof(mem);
+        if (GlobalMemoryStatusEx(&mem)) {
+            return mem.ullTotalPhys <= low_ram_threshold;
+        }
+#elif defined(__linux__)
+        const long pages = sysconf(_SC_PHYS_PAGES);
+        const long page_size = sysconf(_SC_PAGESIZE);
+        if (pages > 0 && page_size > 0) {
+            return static_cast<u64>(pages) * static_cast<u64>(page_size) <= low_ram_threshold;
+        }
+#endif
+        return false;
+    }();
+    return low_ram;
+}
+} // namespace
 
 DynarmicCallbacks64::DynarmicCallbacks64(ArmDynarmic64& parent, Kernel::KProcess* process)
     : m_parent{parent}, m_memory(process->GetMemory())
@@ -416,7 +458,7 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
 #if defined(ARCHITECTURE_arm64) || defined(__sun__) || defined(__NetBSD__) || defined(__DragonFly__) || defined(__OpenBSD__)
     config.code_cache_size = std::uint32_t(128_MiB);
 #else
-    config.code_cache_size = std::uint32_t(512_MiB);
+    config.code_cache_size = IsLowRamHost() ? std::uint32_t(256_MiB) : std::uint32_t(512_MiB);
 #endif
 
     // Allow memory fault handling to work
