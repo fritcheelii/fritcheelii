@@ -2624,7 +2624,7 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::vector<PrecacheJob> jobs,
                  "Shader precache: skipped at {} of {}; the rest builds during the game on up to "
                  "{} threads (EDEN_NX2_PRECACHE_AFTER_SKIP=0 stops at Skip instead)",
                  state->done.load(), num_jobs, game_threads);
-        precache_after_skip = std::jthread([this, state, game_threads, initial_boundary,
+        precache_after_skip = std::jthread([this, state, game_threads, num_threads, initial_boundary,
                                             finish = std::move(finish)](std::stop_token stop) mutable {
             Common::SetCurrentThreadName("VkPrecacheAfterSkip");
             PipelineBinaryCache::SetBackgroundBuilderThread();
@@ -2646,13 +2646,16 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::vector<PrecacheJob> jobs,
                 if (ShaderWarm::IsBackgroundPrecachePaused()) {
                     allowed = 0;
                 } else {
+                    const bool paused_boost = ShaderWarm::IsEmulationIdleForBackgroundBoost(1500);
+                    const size_t target_threads = paused_boost ? num_threads : game_threads;
+                    allowed = target_threads;
                     if (const auto room = Common::GetSystemCommitRoom()) {
-                        allowed = (std::min)(allowed, PrecacheThreadsForRoom(*room, game_threads));
+                        allowed = (std::min)(allowed, PrecacheThreadsForRoom(*room, target_threads));
                         // The game itself needs the room: nothing builds under 3 GiB, and after a
                         // minute of that the rest waits for the next start.
                         if (*room < (u64{3} << 30)) {
                             allowed = 0;
-                            if (++short_ticks >= 60) {
+                            if (++short_ticks >= 300) {
                                 LOG_WARNING(Render_Vulkan,
                                             "Shader precache: under 3 GiB of memory left on this "
                                             "system for a minute; the rest is built on a later start");
@@ -2672,13 +2675,14 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::vector<PrecacheJob> jobs,
                         const char* const v = std::getenv("FRITCHEELII_BG_SHADER_REST");
                         return v == nullptr || v[0] != '0';
                     }();
-                    if (bg_shader_rest && ShaderWarm::ShouldRestBackgroundPrecache(600)) {
+                    if (bg_shader_rest && !paused_boost &&
+                        ShaderWarm::ShouldRestBackgroundPrecache(600)) {
                         allowed = 0;
                     }
                 }
                 state->allowed_threads = allowed;
                 if (allowed > 0) {
-                    bg_active_seconds += 1.0;
+                    bg_active_seconds += 0.2;
                 }
                 const u64 cur_done = state->done.load();
                 const u64 cur_total = state->jobs.size();
@@ -2706,7 +2710,7 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::vector<PrecacheJob> jobs,
                         QueueVulkanPipelineCacheSave();
                     }
                 }
-                std::this_thread::sleep_for(std::chrono::seconds{1});
+                std::this_thread::sleep_for(std::chrono::milliseconds{200});
             }
             const bool complete = state->done >= state->jobs.size();
             state->cancel = true;

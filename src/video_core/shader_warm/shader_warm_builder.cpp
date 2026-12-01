@@ -485,6 +485,17 @@ bool ShouldRestBackgroundPrecache(u32 draw_threshold) noexcept {
     return last_ms > 0 && (now_ms - last_ms) < 500;
 }
 
+bool IsEmulationIdleForBackgroundBoost(u64 idle_ms) noexcept {
+    const s64 last_ms = bg_last_frame_ms.load(std::memory_order_relaxed);
+    if (last_ms <= 0) {
+        return false;
+    }
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    return now_ms > last_ms && static_cast<u64>(now_ms - last_ms) >= idle_ms;
+}
+
 fs::path PrecachedPipelinesPath(u64 title_id) {
     return TitleDir(title_id) / "precache-graphics.bin";
 }

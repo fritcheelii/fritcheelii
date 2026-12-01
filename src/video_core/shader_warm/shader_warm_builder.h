@@ -126,6 +126,7 @@ void RequestStopBackgroundPrecache();
 void ResetBackgroundPrecacheControls();
 void NoteFrameDraws(u32 draws) noexcept;
 [[nodiscard]] bool ShouldRestBackgroundPrecache(u32 draw_threshold) noexcept;
+[[nodiscard]] bool IsEmulationIdleForBackgroundBoost(u64 idle_ms = 1500) noexcept;
 
 /// The GPU driver, device and pipeline cache version pipelines were precached for.
 struct DriverStamp {
