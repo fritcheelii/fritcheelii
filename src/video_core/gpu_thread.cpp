@@ -125,7 +125,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                     const WaitStats::IdleScope idle{WaitStats::g_front_poll_ns};
                     static const bool front_poll_opt = [] {
                         const char* const v = std::getenv("FRITCHEELII_FRONT_POLL_OPT");
-                        return v != nullptr && v[0] == '1';
+                        return v == nullptr || v[0] != '0';
                     }();
                     const auto spin_limit = front_poll_opt ? std::chrono::microseconds{150}
                                                            : std::chrono::microseconds{500};
