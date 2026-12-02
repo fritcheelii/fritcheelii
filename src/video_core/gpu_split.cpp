@@ -48,12 +48,12 @@ void Pause() {
 #endif
 }
 
-bool IsLowThreadCpu() noexcept {
-    static const bool low = [] {
-        const unsigned hw = std::thread::hardware_concurrency();
-        return hw > 0 && hw <= 8;
+bool SplitLowSpinEnabled() noexcept {
+    static const bool enabled = [] {
+        const char* const v = std::getenv("FRITCHEELII_SPLIT_LOW_SPIN");
+        return v != nullptr && v[0] == '1';
     }();
-    return low;
+    return enabled;
 }
 
 [[maybe_unused]] std::atomic<u32> g_back_thread_id{};
@@ -568,7 +568,7 @@ bool GpuSplit::WaitFor(u64 target, DrainSite site) {
 }
 
 void GpuSplit::Backoff(u32 spins, u64 target) {
-    const u32 max_spins = IsLowThreadCpu() ? 2048U : 16384U;
+    const u32 max_spins = SplitLowSpinEnabled() ? 2048U : 16384U;
     if (spins < max_spins) {
         Pause();
         return;
@@ -813,7 +813,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                 back_idle_since.store(Nx2Profile::Ticks(), std::memory_order_relaxed);
             }
             // The front usually sends more within microseconds: spin briefly before sleeping.
-            const u32 max_spins = IsLowThreadCpu() ? 1024U : 8192U;
+            const u32 max_spins = SplitLowSpinEnabled() ? 1024U : 8192U;
             for (u32 spins = 0; spins < max_spins && available == read_position &&
                                 !hook_requested.load(std::memory_order_relaxed) &&
                                 !tick_requested.load(std::memory_order_relaxed);
