@@ -48,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           retry() { local n; for n in 1 2 3 4; do "$@" && return 0; echo "::warning::attempt $n of '$*' failed; retrying" >&2; sleep $((n * 30)); done; return 1; }
-          tag="v6.9.1"
+          tag="v6.9.2"
           if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$tag" >/dev/null 2>&1; then
             retry gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/$tag" \
               -f "sha=$GITHUB_SHA" -F "force=true"
@@ -331,12 +331,12 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path "build/release/bin/cheezyemu.exe") {
-            Move-Item -Force "build/release/bin/cheezyemu.exe" "build/release/bin/FritCheeLii v6.9.1.exe"
+            Move-Item -Force "build/release/bin/cheezyemu.exe" "build/release/bin/FritCheeLii v6.9.2.exe"
           }
-          if (-not (Test-Path "build/release/bin/FritCheeLii v6.9.1.exe")) {
-            throw "build/release/bin/FritCheeLii v6.9.1.exe was not produced"
+          if (-not (Test-Path "build/release/bin/FritCheeLii v6.9.2.exe")) {
+            throw "build/release/bin/FritCheeLii v6.9.2.exe was not produced"
           }
-          windeployqt --release --no-translations "build/release/bin/FritCheeLii v6.9.1.exe"
+          windeployqt --release --no-translations "build/release/bin/FritCheeLii v6.9.2.exe"
 
       - name: Upload Windows binary
         if: startsWith(matrix.platform, 'windows')
@@ -381,8 +381,8 @@ jobs:
           export QMAKE="$QT_ROOT_DIR/bin/qmake"
           export EXTRA_QT_MODULES=waylandcompositor
           export EXTRA_PLATFORM_PLUGINS='libqwayland-egl.so;libqwayland-generic.so'
-          export LDAI_VERSION="v6.9.1-${GITHUB_SHA::7}"
-          export LDAI_OUTPUT="FritCheeLii-v6.9.1-Linux-x86_64.AppImage"
+          export LDAI_VERSION="v6.9.2-${GITHUB_SHA::7}"
+          export LDAI_OUTPUT="FritCheeLii-v6.9.2-Linux-x86_64.AppImage"
           export OUTPUT="$LDAI_OUTPUT"
           export ARCH="x86_64"
 
@@ -401,9 +401,9 @@ jobs:
 
           test -s "$LDAI_OUTPUT"
           mv "$LDAI_OUTPUT" linux-dist/
-          mv AppDir "FritCheeLii-v6.9.1"
-          ln -s usr/bin/FritCheeLii "FritCheeLii-v6.9.1/FritCheeLii"
-          tar -czf "linux-dist/FritCheeLii-v6.9.1-Linux-x86_64.tar.gz" "FritCheeLii-v6.9.1"
+          mv AppDir "FritCheeLii-v6.9.2"
+          ln -s usr/bin/FritCheeLii "FritCheeLii-v6.9.2/FritCheeLii"
+          tar -czf "linux-dist/FritCheeLii-v6.9.2-Linux-x86_64.tar.gz" "FritCheeLii-v6.9.2"
           ls -la linux-dist
 
       - name: Upload Linux binary
@@ -428,7 +428,7 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: FritCheeLii-windows-x86_64-pgo-${{ github.sha }}
-          path: "stage/FritCheeLii v6.9.1"
+          path: "stage/FritCheeLii v6.9.2"
 
       - name: Download Linux binaries
         uses: actions/download-artifact@v7
@@ -441,10 +441,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          test -f "stage/FritCheeLii v6.9.1/FritCheeLii v6.9.1.exe"
-          (cd stage && zip -qr "${GITHUB_WORKSPACE}/dist/FritCheeLii-v6.9.1-Windows-x64.zip" "FritCheeLii v6.9.1")
-          test -f "dist/FritCheeLii-v6.9.1-Linux-x86_64.AppImage"
-          test -f "dist/FritCheeLii-v6.9.1-Linux-x86_64.tar.gz"
+          test -f "stage/FritCheeLii v6.9.2/FritCheeLii v6.9.2.exe"
+          (cd stage && zip -qr "${GITHUB_WORKSPACE}/dist/FritCheeLii-v6.9.2-Windows-x64.zip" "FritCheeLii v6.9.2")
+          test -f "dist/FritCheeLii-v6.9.2-Linux-x86_64.AppImage"
+          test -f "dist/FritCheeLii-v6.9.2-Linux-x86_64.tar.gz"
           ls -la dist
 
       - name: Create release
@@ -454,7 +454,7 @@ jobs:
         run: |
           set -euo pipefail
           retry() { local n; for n in 1 2 3 4; do "$@" && return 0; echo "::warning::attempt $n of '$*' failed; retrying" >&2; sleep $((n * 30)); done; return 1; }
-          tag="v6.9.1"
+          tag="v6.9.2"
           tag_sha=$(retry gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq '.object.sha')
           if [ "$tag_sha" != "$GITHUB_SHA" ]; then
             echo "Release tag ${tag} points to $tag_sha instead of $GITHUB_SHA"
@@ -462,6 +462,9 @@ jobs:
           fi
           cat > notes.md <<EOF
           > **Updating from an older version?** Keep or copy your existing \`user\` folder into the new FritCheeLii folder to preserve your saves, settings, and compiled shader cache (no need to rebuild shaders!).
+
+          ## What's New in v6.9.2
+          - **Automatic Balanced Compatibility Preset for Non-Zelda Titles:** Automatically promotes global `GPU Accuracy = Low` -> `Normal` and `Reactive Flushing = Off` -> `On` for the active session when launching any game other than *Ocarina of Time* or *Mario Kart World* (unless overridden per-game), while keeping Zelda OoT's tuned profile and all universal CPU/GPU/VRAM optimizations (`GpuSplit`, `FenceBatch`, `VramGC4G`, `FastASTC`, `HostZstd`, `UboMiss`, `JitWarm`, `Pause Turbo`) active across all games.
 
           ## What's New in v6.9.1
           - **Automatic Low-CPU (`<= 8` threads) & Low-RAM (`<= 16 GB`) Profiles:** Limits pipeline workers to 2, reduces idle spin to 15 us, shrinks `GpuSplit` spin 8x, caps Dynarmic JIT code cache at 256 MiB on `<= 16 GB` hosts, and speeds up `TrimZeroPages` (`FRITCHEELII_LOW_RAM_OPT=0` overrides)
@@ -484,7 +487,7 @@ jobs:
             --verify-tag \
             --draft \
             --prerelease \
-            --title "FritCheeLii v6.9.1" \
+            --title "FritCheeLii v6.9.2" \
             --notes-file notes.md
 
       - name: Delete temporary Actions artifacts

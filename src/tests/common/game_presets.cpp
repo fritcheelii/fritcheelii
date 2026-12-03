@@ -109,3 +109,46 @@ TEST_CASE("Declining the MKW preset preserves global and per-game preferences", 
         CHECK(settings->resolution_setup.UsingGlobal() == !per_game);
     }
 }
+
+TEST_CASE("Non-OoT compatibility preset balances global Low/Off defaults for the session",
+          "[game_presets]") {
+    auto settings = std::make_unique<Settings::Values>();
+    settings->gpu_accuracy.SetGlobal(true);
+    settings->gpu_accuracy.SetValue(Settings::GpuAccuracy::Low);
+    settings->use_reactive_flushing.SetGlobal(true);
+    settings->use_reactive_flushing.SetValue(false);
+
+    // OoT and MKW are untouched
+    CHECK_FALSE(Settings::ApplyNonOotCompatibilityPreset(*settings,
+                                                         Settings::OcarinaOfTimeProgramId));
+    CHECK_FALSE(Settings::ApplyNonOotCompatibilityPreset(*settings,
+                                                         Settings::MarioKartWorldProgramId));
+    CHECK(settings->gpu_accuracy.GetValue() == Settings::GpuAccuracy::Low);
+    CHECK_FALSE(settings->use_reactive_flushing.GetValue());
+
+    // Unrelated game receives session-scoped Normal + Reactive Flushing On
+    constexpr u64 other_title = 0x01007EF00011E000ULL;
+    REQUIRE(Settings::ApplyNonOotCompatibilityPreset(*settings, other_title));
+    CHECK_FALSE(settings->gpu_accuracy.UsingGlobal());
+    CHECK(settings->gpu_accuracy.GetValue() == Settings::GpuAccuracy::Normal);
+    CHECK_FALSE(settings->use_reactive_flushing.UsingGlobal());
+    CHECK(settings->use_reactive_flushing.GetValue());
+
+    // Restore functions revert cleanly back to saved global defaults
+    for (const auto& restore : settings->linkage.restore_functions) {
+        restore();
+    }
+    CHECK(settings->gpu_accuracy.UsingGlobal());
+    CHECK(settings->gpu_accuracy.GetValue() == Settings::GpuAccuracy::Low);
+    CHECK(settings->use_reactive_flushing.UsingGlobal());
+    CHECK_FALSE(settings->use_reactive_flushing.GetValue());
+
+    // Explicit per-game overrides are respected
+    settings->gpu_accuracy.SetGlobal(false);
+    settings->gpu_accuracy.SetValue(Settings::GpuAccuracy::Low);
+    settings->use_reactive_flushing.SetGlobal(false);
+    settings->use_reactive_flushing.SetValue(false);
+    CHECK_FALSE(Settings::ApplyNonOotCompatibilityPreset(*settings, other_title));
+    CHECK(settings->gpu_accuracy.GetValue() == Settings::GpuAccuracy::Low);
+    CHECK_FALSE(settings->use_reactive_flushing.GetValue());
+}
