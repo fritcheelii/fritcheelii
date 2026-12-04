@@ -464,7 +464,7 @@ jobs:
           > **Updating from an older version?** Keep or copy your existing \`user\` folder into the new FritCheeLii folder to preserve your saves, settings, and compiled shader cache (no need to rebuild shaders!).
 
           ## What's New in v6.9.2
-          - **Automatic Balanced Compatibility Preset for Non-Zelda Titles:** Automatically promotes global `GPU Accuracy = Low` -> `Normal` and `Reactive Flushing = Off` -> `On` for the active session when launching any game other than *Ocarina of Time* or *Mario Kart World* (unless overridden per-game), while keeping Zelda OoT's tuned profile and all universal CPU/GPU/VRAM optimizations (`GpuSplit`, `FenceBatch`, `VramGC4G`, `FastASTC`, `HostZstd`, `UboMiss`, `JitWarm`, `Pause Turbo`) active across all games.
+          - **Automatic Balanced Compatibility Preset for Non-Zelda Titles:** Automatically promotes global `GPU Accuracy = Low` -> `High` and `Reactive Flushing = Off` -> `On` for the active session when launching any game other than *Ocarina of Time* or *Mario Kart World* (unless overridden per-game), while keeping Zelda OoT's tuned profile and all universal CPU/GPU/VRAM optimizations (`GpuSplit`, `FenceBatch`, `VramGC4G`, `FastASTC`, `HostZstd`, `UboMiss`, `JitWarm`, `Pause Turbo`) active across all games.
 
           ## What's New in v6.9.1
           - **Automatic Low-CPU (`<= 8` threads) & Low-RAM (`<= 16 GB`) Profiles:** Limits pipeline workers to 2, reduces idle spin to 15 us, shrinks `GpuSplit` spin 8x, caps Dynarmic JIT code cache at 256 MiB on `<= 16 GB` hosts, and speeds up `TrimZeroPages` (`FRITCHEELII_LOW_RAM_OPT=0` overrides)

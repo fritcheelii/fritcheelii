@@ -36,7 +36,7 @@ inline bool ApplyMarioKartWorldPreset(Values& settings, u64 program_id, bool acc
 }
 
 /// Automatically promotes global entry-tier defaults (GPU Low + Reactive Flushing Off) to
-/// balanced compatibility defaults (GPU Normal + Reactive Flushing On) for the current session
+/// balanced compatibility defaults (GPU High + Reactive Flushing On) for the current session
 /// when launching any title other than Ocarina of Time or Mario Kart World, unless the user
 /// already set an explicit per-game override.
 inline bool ApplyNonOotCompatibilityPreset(Values& settings, u64 program_id) {
@@ -48,7 +48,7 @@ inline bool ApplyNonOotCompatibilityPreset(Values& settings, u64 program_id) {
     if (settings.gpu_accuracy.UsingGlobal() &&
         settings.gpu_accuracy.GetValue() == GpuAccuracy::Low) {
         settings.gpu_accuracy.SetGlobal(false);
-        settings.gpu_accuracy.SetValue(GpuAccuracy::Normal);
+        settings.gpu_accuracy.SetValue(GpuAccuracy::High);
         changed = true;
     }
     if (settings.use_reactive_flushing.UsingGlobal() &&
