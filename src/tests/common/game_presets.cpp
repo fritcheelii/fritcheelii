@@ -126,11 +126,11 @@ TEST_CASE("Non-OoT compatibility preset balances global Low/Off defaults for the
     CHECK(settings->gpu_accuracy.GetValue() == Settings::GpuAccuracy::Low);
     CHECK_FALSE(settings->use_reactive_flushing.GetValue());
 
-    // Unrelated game receives session-scoped Normal + Reactive Flushing On
+    // Unrelated game receives session-scoped High + Reactive Flushing On
     constexpr u64 other_title = 0x01007EF00011E000ULL;
     REQUIRE(Settings::ApplyNonOotCompatibilityPreset(*settings, other_title));
     CHECK_FALSE(settings->gpu_accuracy.UsingGlobal());
-    CHECK(settings->gpu_accuracy.GetValue() == Settings::GpuAccuracy::Normal);
+    CHECK(settings->gpu_accuracy.GetValue() == Settings::GpuAccuracy::High);
     CHECK_FALSE(settings->use_reactive_flushing.UsingGlobal());
     CHECK(settings->use_reactive_flushing.GetValue());
 
