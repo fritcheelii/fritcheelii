@@ -2797,18 +2797,31 @@ bool TextureCache<P>::UploadInChunks(Image& image) {
 }
 
 template <class P>
-bool TextureCache<P>::UploadsByLayer(const ImageBase& image) const noexcept {
+bool TextureCache<P>::UploadsByLayer(const ImageBase& image) noexcept {
     // Title 1's terrain arrays (8192x8192x68 ASTC, 1.45 GB each) get a few layers streamed in at a
     // time; re-decoding all of them for each took a 2 GiB staging buffer and stalled the GPU.
     if constexpr (requires { &Runtime::AccelerateImageUploadLayers; }) {
         if (True(image.flags & ImageFlagBits::SparseLayers)) {
             return true;
         }
-        return True(image.flags & ImageFlagBits::AcceleratedUpload) &&
-               image.info.type == ImageType::e2D && image.info.resources.layers > 1 &&
-               image.guest_size_bytes >= LayerUploadMinSize &&
-               False(image.flags & (ImageFlagBits::Unbacked | ImageFlagBits::Sparse |
-                                    ImageFlagBits::Remapped));
+        if (image.info.type != ImageType::e2D || image.info.resources.layers <= 1 ||
+            True(image.flags &
+                 (ImageFlagBits::Unbacked | ImageFlagBits::Sparse | ImageFlagBits::Remapped))) {
+            return false;
+        }
+        if (True(image.flags & ImageFlagBits::AcceleratedUpload)) {
+            return image.guest_size_bytes >= LayerUploadMinSize;
+        }
+        // A plain array whose layers are separate guest ranges: a few dirty layers need only their
+        // own upload instead of the whole array's (Star Fox's portrait atlas and cutscene arrays).
+        constexpr ImageFlagBits excluded = ImageFlagBits::Converted | ImageFlagBits::TrimmedLevels |
+                                           ImageFlagBits::AsynchronousDecode |
+                                           ImageFlagBits::NonContiguous | ImageFlagBits::Rescaled;
+        return image.guest_size_bytes >= PlainArrayUploadMinSize &&
+               False(image.flags & excluded) && !image.info.is_sparse &&
+               image.info.num_samples == 1 && image.info.size.depth == 1 &&
+               GetFormatType(image.info.format) == SurfaceType::ColorTexture &&
+               image.info.layer_stride == CalculateLayerStride(image.info);
     } else {
         return false;
     }
@@ -2911,6 +2924,9 @@ bool TextureCache<P>::BackSparseTilesWhole(Image& image) {
 template <class P>
 bool TextureCache<P>::UploadWrittenLayers(Image& image) {
     if constexpr (requires { &Runtime::AccelerateImageUploadLayers; }) {
+        if (False(image.flags & ImageFlagBits::AcceleratedUpload) && !UploadsByLayer(image)) {
+            return false;
+        }
         const u32 num_layers = static_cast<u32>(image.info.resources.layers);
         std::vector<u32> layers;
         for (u32 layer = 0; layer < num_layers; ++layer) {

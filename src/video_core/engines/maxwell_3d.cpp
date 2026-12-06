@@ -847,7 +847,7 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
             VideoCommon::Nx2Profile::CountRegisterWrite(methods[i],
                                                         regs.reg_array[methods[i]] == arguments[i]);
         }
-        ProcessDirtyRegisters(methods[i], ProcessShadowRam(methods[i], arguments[i]));
+        ProcessDirtyRegisters<true>(methods[i], ProcessShadowRam(methods[i], arguments[i]));
     }
     const VideoCommon::Nx2Profile::FineScope upload_scope{VideoCommon::Nx2Profile::Zone::CbUpload};
     if (VideoCommon::Nx2FastDraw::Enabled()) {

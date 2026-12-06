@@ -48,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           retry() { local n; for n in 1 2 3 4; do "$@" && return 0; echo "::warning::attempt $n of '$*' failed; retrying" >&2; sleep $((n * 30)); done; return 1; }
-          tag="v6.9.3"
+          tag="v7.0"
           if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$tag" >/dev/null 2>&1; then
             retry gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/$tag" \
               -f "sha=$GITHUB_SHA" -F "force=true"
@@ -331,12 +331,12 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path "build/release/bin/cheezyemu.exe") {
-            Move-Item -Force "build/release/bin/cheezyemu.exe" "build/release/bin/FritCheeLii v6.9.3.exe"
+            Move-Item -Force "build/release/bin/cheezyemu.exe" "build/release/bin/FritCheeLii v7.0.exe"
           }
-          if (-not (Test-Path "build/release/bin/FritCheeLii v6.9.3.exe")) {
-            throw "build/release/bin/FritCheeLii v6.9.3.exe was not produced"
+          if (-not (Test-Path "build/release/bin/FritCheeLii v7.0.exe")) {
+            throw "build/release/bin/FritCheeLii v7.0.exe was not produced"
           }
-          windeployqt --release --no-translations "build/release/bin/FritCheeLii v6.9.3.exe"
+          windeployqt --release --no-translations "build/release/bin/FritCheeLii v7.0.exe"
 
       - name: Upload Windows binary
         if: startsWith(matrix.platform, 'windows')
@@ -381,8 +381,8 @@ jobs:
           export QMAKE="$QT_ROOT_DIR/bin/qmake"
           export EXTRA_QT_MODULES=waylandcompositor
           export EXTRA_PLATFORM_PLUGINS='libqwayland-egl.so;libqwayland-generic.so'
-          export LDAI_VERSION="v6.9.3-${GITHUB_SHA::7}"
-          export LDAI_OUTPUT="FritCheeLii-v6.9.3-Linux-x86_64.AppImage"
+          export LDAI_VERSION="v7.0-${GITHUB_SHA::7}"
+          export LDAI_OUTPUT="FritCheeLii-v7.0-Linux-x86_64.AppImage"
           export OUTPUT="$LDAI_OUTPUT"
           export ARCH="x86_64"
 
@@ -401,9 +401,9 @@ jobs:
 
           test -s "$LDAI_OUTPUT"
           mv "$LDAI_OUTPUT" linux-dist/
-          mv AppDir "FritCheeLii-v6.9.3"
-          ln -s usr/bin/FritCheeLii "FritCheeLii-v6.9.3/FritCheeLii"
-          tar -czf "linux-dist/FritCheeLii-v6.9.3-Linux-x86_64.tar.gz" "FritCheeLii-v6.9.3"
+          mv AppDir "FritCheeLii-v7.0"
+          ln -s usr/bin/FritCheeLii "FritCheeLii-v7.0/FritCheeLii"
+          tar -czf "linux-dist/FritCheeLii-v7.0-Linux-x86_64.tar.gz" "FritCheeLii-v7.0"
           ls -la linux-dist
 
       - name: Upload Linux binary
@@ -428,7 +428,7 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: FritCheeLii-windows-x86_64-pgo-${{ github.sha }}
-          path: "stage/FritCheeLii v6.9.3"
+          path: "stage/FritCheeLii v7.0"
 
       - name: Download Linux binaries
         uses: actions/download-artifact@v7
@@ -441,10 +441,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          test -f "stage/FritCheeLii v6.9.3/FritCheeLii v6.9.3.exe"
-          (cd stage && zip -qr "${GITHUB_WORKSPACE}/dist/FritCheeLii-v6.9.3-Windows-x64.zip" "FritCheeLii v6.9.3")
-          test -f "dist/FritCheeLii-v6.9.3-Linux-x86_64.AppImage"
-          test -f "dist/FritCheeLii-v6.9.3-Linux-x86_64.tar.gz"
+          test -f "stage/FritCheeLii v7.0/FritCheeLii v7.0.exe"
+          (cd stage && zip -qr "${GITHUB_WORKSPACE}/dist/FritCheeLii-v7.0-Windows-x64.zip" "FritCheeLii v7.0")
+          test -f "dist/FritCheeLii-v7.0-Linux-x86_64.AppImage"
+          test -f "dist/FritCheeLii-v7.0-Linux-x86_64.tar.gz"
           ls -la dist
 
       - name: Create release
@@ -454,7 +454,7 @@ jobs:
         run: |
           set -euo pipefail
           retry() { local n; for n in 1 2 3 4; do "$@" && return 0; echo "::warning::attempt $n of '$*' failed; retrying" >&2; sleep $((n * 30)); done; return 1; }
-          tag="v6.9.3"
+          tag="v7.0"
           tag_sha=$(retry gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq '.object.sha')
           if [ "$tag_sha" != "$GITHUB_SHA" ]; then
             echo "Release tag ${tag} points to $tag_sha instead of $GITHUB_SHA"
@@ -462,6 +462,13 @@ jobs:
           fi
           cat > notes.md <<EOF
           > **Updating from an older version?** Keep or copy your existing \`user\` folder into the new FritCheeLii folder to preserve your saves, settings, and compiled shader cache (no need to rebuild shaders!).
+
+          ## What's New in v7.0
+          - **Lichii \`nx2\` (post-\`build-453\` -> \`8faf43d\`) GPU/CPU/VRAM Ports:**
+            - **Fermi2D & FSR 1 Fixes (\`e785ba4\`, \`7e46e03\`):** Skip empty-surface Fermi2D blits and clamp FSR 1 RCAS/EASU edge samples.
+            - **Intel Query & GpuSplit / BufferCache Speedups (\`60afd4c\`, \`4be1cfa\`, \`ff2d399\`, \`e981517\`, \`265799b\`):** \`wait_on_last\` on Intel Windows, \`ProcessDirtyRegisters<true>\` for batched constant uploads, direct \`RunIncreasing3D\` front dispatch, single barrier pair for command-list page copies, and batched readback \`CopyBuffer\` per \`BufferId\`.
+            - **Dirty-Layer Plain Array Uploads (\`9928505\`):** Uploads only modified layers on large plain 2D arrays (\`>= 32 MiB\`) instead of re-uploading the full array.
+            - **Dynarmic, Audio, Windows UTF-8 & Xbox 360 Fixes (\`25622da\`, \`0379f4b\`, \`49ddda7\`, \`26e1e28\`):** ARM arithmetic/virtual counter fixes, audio resampler/limiter/circular buffer fixes, UTF-8 \`IOFile\` paths on Windows, and wired Xbox 360 \`SDL_HINT_HIDAPI_LIBUSB=0\` boot-hang fix.
 
           ## What's New in v6.9.3
           - **Real-Time Sub-60 FPS VRAM & Buffer GC (Longshot #875):** Scales \`TextureCache\` and \`BufferCache\` eviction ages by actual frame time below 60 fps (clamped to \`[2 fps, 60 fps]\`), preventing dead textures/buffers from staying 2x-3x longer in VRAM at 20-30 fps (\`EDEN_NX2_TC_EVICT_BY_PRESENTS=1\` overrides).
@@ -492,7 +499,7 @@ jobs:
             --verify-tag \
             --draft \
             --prerelease \
-            --title "FritCheeLii v6.9.3" \
+            --title "FritCheeLii v7.0" \
             --notes-file notes.md
 
       - name: Delete temporary Actions artifacts

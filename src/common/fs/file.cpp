@@ -287,6 +287,14 @@ void IOFile::Open(const fs::path& path, FileAccessMode mode, FileType type, File
     }
 }
 
+void IOFile::Open(const std::string& path, FileAccessMode mode, FileType type, FileShareFlag flag) {
+    Open(std::string_view{path}, mode, type, flag);
+}
+
+void IOFile::Open(std::string_view path, FileAccessMode mode, FileType type, FileShareFlag flag) {
+    Open(fs::path{ToU8String(path)}, mode, type, flag);
+}
+
 void IOFile::Close() {
     if (!IsOpen()) {
         return;

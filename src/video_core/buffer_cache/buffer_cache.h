@@ -649,11 +649,19 @@ void BufferCache<P>::DownloadRangesMemory(std::span<const std::pair<DAddr, u64>>
             land(nullptr);
         } else {
             auto staging = runtime.DownloadStagingBuffer(total_size_bytes);
-            for (Download& download : staged) {
-                download.copy.dst_offset += staging.offset;
-                Buffer& buffer = slot_buffers[download.buffer_id];
-                buffer.MarkUsage(download.copy.src_offset, download.copy.size);
-                runtime.CopyBuffer(staging.buffer, buffer, std::span{&download.copy, 1}, true);
+            std::ranges::stable_sort(staged, {}, &Download::buffer_id);
+            boost::container::small_vector<BufferCopy, 16> buffer_copies;
+            for (size_t i = 0; i < staged.size();) {
+                const BufferId buffer_id = staged[i].buffer_id;
+                Buffer& buffer = slot_buffers[buffer_id];
+                buffer_copies.clear();
+                while (i < staged.size() && staged[i].buffer_id == buffer_id) {
+                    Download& download = staged[i++];
+                    download.copy.dst_offset += staging.offset;
+                    buffer.MarkUsage(download.copy.src_offset, download.copy.size);
+                    buffer_copies.push_back(download.copy);
+                }
+                runtime.CopyBuffer(staging.buffer, buffer, buffer_copies, true);
             }
             if constexpr (has_mapped) {
                 runtime.FinishForHostRead();
@@ -875,18 +883,26 @@ void BufferCache<P>::RecordReadDownload(std::span<const std::pair<DAddr, u64>> r
         }
         if (!copies.empty()) {
             auto staging = runtime.DownloadStagingBuffer(total_size_bytes, true);
-            for (Copy& entry : copies) {
-                Buffer& buffer = slot_buffers[entry.buffer_id];
-                entry.copy.dst_offset += staging.offset;
-                buffer.MarkUsage(entry.copy.src_offset, entry.copy.size);
+            std::ranges::stable_sort(copies, {}, &Copy::buffer_id);
+            boost::container::small_vector<BufferCopy, 16> buffer_copies;
+            for (size_t i = 0; i < copies.size();) {
+                const BufferId buffer_id = copies[i].buffer_id;
+                Buffer& buffer = slot_buffers[buffer_id];
+                buffer_copies.clear();
+                while (i < copies.size() && copies[i].buffer_id == buffer_id) {
+                    Copy& entry = copies[i++];
+                    entry.copy.dst_offset += staging.offset;
+                    buffer.MarkUsage(entry.copy.src_offset, entry.copy.size);
+                    buffer_copies.push_back(entry.copy);
+                    download.copies.push_back(BufferCopy{
+                        .src_offset = buffer.CpuAddr() + entry.copy.src_offset,
+                        .dst_offset = entry.copy.dst_offset,
+                        .size = entry.copy.size,
+                    });
+                }
                 // Mapped buffers too: the GPU thread's later work may write them before the copy
                 // is read.
-                runtime.CopyBuffer(staging.buffer, buffer, std::span{&entry.copy, 1}, true);
-                download.copies.push_back(BufferCopy{
-                    .src_offset = buffer.CpuAddr() + entry.copy.src_offset,
-                    .dst_offset = entry.copy.dst_offset,
-                    .size = entry.copy.size,
-                });
+                runtime.CopyBuffer(staging.buffer, buffer, buffer_copies, true);
             }
             download.staging = staging;
         }
@@ -4223,7 +4239,11 @@ bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
                 .size = end - begin,
             };
             buffer.MarkUsage(copy.src_offset, copy.size);
-            runtime.CopyBuffer(staging.buffer, buffer, std::span{&copy, 1}, true);
+            // One barrier pair for the batch: its pages and their staging copies don't overlap.
+            if (!recorded) {
+                runtime.PreCopyBarrier();
+            }
+            runtime.CopyBuffer(staging.buffer, buffer, std::span{&copy, 1}, false);
             recorded = true;
             if (Tegra::Nx2ListStats::Any()) {
                 Tegra::Nx2ListStats::NoteCopy(page);
@@ -4238,6 +4258,9 @@ bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
             entry.copy_tick = tick;
             entry.copy_begin = static_cast<u32>(begin - page);
             entry.copy_end = static_cast<u32>(end - page);
+        }
+        if (recorded) {
+            runtime.PostCopyBarrier();
         }
         nx2_list_copy_requests.clear();
         std::erase_if(nx2_retired_list_copies, [this](auto& retired) {
