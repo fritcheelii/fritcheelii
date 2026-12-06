@@ -568,7 +568,7 @@ bool DmaPusher::RunIncreasing3D(std::span<const CommandHeader> words, size_t wor
     const u32 count = dma_state.method_count;
     if (count > words.size() || method < non_puller_methods ||
         method + count > MacroRegistersStart || semaphore_watch != 0 ||
-        VideoCommon::MmeCapture::active || puller.HasPendingAcquire()) {
+        puller.HasPendingAcquire()) {
         return false;
     }
     auto* const engine = subchannels[dma_state.subchannel];
