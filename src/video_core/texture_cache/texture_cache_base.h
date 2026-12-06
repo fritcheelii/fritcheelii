@@ -6,7 +6,9 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <deque>
 #include <limits>
@@ -184,6 +186,11 @@ class TextureCache : public VideoCommon::ChannelSetupCaches<TextureCacheChannelI
     u64 pressure_margin{};        ///< Extra room under the budget after images did not fit
     u64 pressure_quiet_frames{};  ///< Frames since the last such image
     u64 slack_margin{};           ///< Extra room for allocator block space the driver counts as used
+    std::chrono::steady_clock::time_point gc_clock_last{};
+    u64 gc_clock_last_frame{};
+    double gc_fps_scale{1.0};
+    bool commit_low{};
+    bool commit_critical{};
     u64 astc_opaque_images{};
     u64 astc_alpha_images{};
     Common::ScratchBuffer<u8> astc_scan_buffer;
@@ -501,6 +508,7 @@ private:
 
     /// Runs the Garbage Collector.
     void RunGarbageCollector(bool out_of_memory);
+    [[nodiscard]] u64 ScaleTicksForFps(u64 base_ticks_60fps, u64 floor_ticks) const noexcept;
 
     /// Find or create an image view in the guest descriptor table
     ImageViewId VisitImageView(u32 index, bool compute);

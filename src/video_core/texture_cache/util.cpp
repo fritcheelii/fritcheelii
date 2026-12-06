@@ -11,15 +11,19 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/bit_util.h"
+#include "common/cityhash.h"
 #include "common/common_types.h"
 #include "common/div_ceil.h"
 #include "common/scratch_buffer.h"
@@ -608,7 +612,32 @@ u32 CalculateUnswizzledSizeBytes(const ImageInfo& info) noexcept {
 }
 
 bool AstcDataLooksOpaque(std::span<const u8> data) noexcept {
-    return Tegra::Texture::ASTC::IsOpaque(data);
+    static const bool use_cache = [] {
+        const char* value = std::getenv("EDEN_NX2_ASTC_OPAQUE_CACHE");
+        return value == nullptr || value[0] != '0';
+    }();
+    if (!use_cache || data.size() < 65536) {
+        return Tegra::Texture::ASTC::IsOpaque(data);
+    }
+    const u64 key = Common::CityHash64WithSeed(
+        reinterpret_cast<const char*>(data.data()), data.size(), static_cast<u64>(data.size()));
+    static std::mutex cache_mutex;
+    static std::unordered_map<u64, bool> cache;
+    {
+        std::scoped_lock lock{cache_mutex};
+        if (const auto it = cache.find(key); it != cache.end()) {
+            return it->second;
+        }
+    }
+    const bool opaque = Tegra::Texture::ASTC::IsOpaque(data);
+    {
+        std::scoped_lock lock{cache_mutex};
+        if (cache.size() >= 8192) {
+            cache.clear();
+        }
+        cache.emplace(key, opaque);
+    }
+    return opaque;
 }
 
 u32 CalculateConvertedSizeBytes(const ImageInfo& info) noexcept {

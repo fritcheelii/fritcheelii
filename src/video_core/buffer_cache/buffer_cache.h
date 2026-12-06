@@ -79,13 +79,30 @@ BufferCache<P>::~BufferCache() {
 }
 
 template <class P>
+u64 BufferCache<P>::ScaleTicksForFps(u64 base_ticks_60fps, u64 floor_ticks) const noexcept {
+    static const bool evict_by_presents = [] {
+        const char* value = std::getenv("EDEN_NX2_TC_EVICT_BY_PRESENTS");
+        return value != nullptr && value[0] == '1';
+    }();
+    if (evict_by_presents || gc_fps_scale >= 0.98) {
+        return base_ticks_60fps;
+    }
+    const u64 scaled = static_cast<u64>(static_cast<double>(base_ticks_60fps) * gc_fps_scale + 0.5);
+    return (std::max)(floor_ticks, (std::min)(base_ticks_60fps, scaled));
+}
+
+template <class P>
 void BufferCache<P>::RunGarbageCollector(bool aggressive_gc, u64 idle_frames) {
     const StutterTrace::SiteScope site{StutterTrace::Site::BufferCollect};
     in_garbage_collector = true;
     SCOPE_EXIT {
         in_garbage_collector = false;
     };
-    const u64 ticks_to_destroy = idle_frames != 0 ? idle_frames : aggressive_gc ? 60 : 120;
+    const u64 ticks_to_destroy =
+        idle_frames != 0 ? idle_frames : ScaleTicksForFps(aggressive_gc ? 60ULL : 120ULL, 20ULL);
+    if (frame_tick <= ticks_to_destroy) {
+        return;
+    }
     int num_iterations = aggressive_gc ? 64 : 32;
     // Their GPU-written data is downloaded first, all with one wait for the GPU: one wait per
     // buffer stalled the GPU thread every frame on title 1 (an 8 GB GPU near its budget, no
@@ -234,26 +251,41 @@ void BufferCache<P>::TickFrame() {
             const char* const value = std::getenv("EDEN_NX2_BUFFER_GC_TOTAL");
             return value != nullptr && value[0] == '1';
         }();
+        const u64 idle_60s = ScaleTicksForFps(3600ULL, 600ULL);
+        const u64 idle_2s = ScaleTicksForFps(120ULL, 40ULL);
         if (total_rule) {
             if (buffer_bytes >= 512_MiB) {
                 RunGarbageCollector(buffer_bytes >= 1_GiB);
             }
-        } else if (buffer_bytes >= 512_MiB && frame_tick > 120) {
+        } else if (buffer_bytes >= 512_MiB && frame_tick > idle_2s) {
             u64 idle_bytes = 0;
-            lru_cache.ForEachItemBelow(frame_tick - 120, [&](BufferId buffer_id) {
+            lru_cache.ForEachItemBelow(frame_tick - idle_2s, [&](BufferId buffer_id) {
                 idle_bytes += slot_buffers[buffer_id].SizeBytes();
             });
             if (idle_bytes >= 256_MiB) {
                 RunGarbageCollector(idle_bytes >= 768_MiB);
             } else {
-                // Below 512 MiB idle threshold, still reclaim buffers unused for 1+ minute (3600 frames).
-                RunGarbageCollector(false, 3600);
+                // Below 512 MiB idle threshold, still reclaim buffers unused for ~1 minute.
+                RunGarbageCollector(false, idle_60s);
             }
         } else {
-            RunGarbageCollector(false, 3600);
+            RunGarbageCollector(false, idle_60s);
         }
     } else if (total_used_memory >= minimum_memory) {
         RunGarbageCollector(total_used_memory >= critical_memory);
+    }
+    if (frame_tick >= gc_clock_last_frame + 10) {
+        const auto now = std::chrono::steady_clock::now();
+        if (gc_clock_last.time_since_epoch().count() != 0) {
+            const double elapsed_sec =
+                std::chrono::duration<double>(now - gc_clock_last).count();
+            const double frames_elapsed = static_cast<double>(frame_tick - gc_clock_last_frame);
+            const double avg_frame_sec = (std::clamp)(elapsed_sec / frames_elapsed, 1.0 / 60.0, 0.5);
+            const double instant_scale = (1.0 / 60.0) / avg_frame_sec;
+            gc_fps_scale = gc_fps_scale * 0.7 + instant_scale * 0.3;
+        }
+        gc_clock_last = now;
+        gc_clock_last_frame = frame_tick;
     }
     ++frame_tick;
     delayed_destruction_ring.Tick();

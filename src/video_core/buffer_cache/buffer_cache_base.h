@@ -607,6 +607,7 @@ private:
     /// Deletes buffers unused for idle_frames frames (when not 0) or else 120 (60 if aggressive_gc).
     /// Unless aggressive_gc, buffers holding GPU-written data stay.
     void RunGarbageCollector(bool aggressive_gc, u64 idle_frames = 0);
+    [[nodiscard]] u64 ScaleTicksForFps(u64 base_ticks_60fps, u64 floor_ticks) const noexcept;
 
     void BindHostIndexBuffer();
 
@@ -1393,6 +1394,9 @@ private:
     std::unordered_map<DAddr, Nx2ListPage> nx2_list_pages;
     /// Copies replaced while the GPU may still write them: freed once it is past their tick.
     std::vector<std::pair<u64, Nx2Staging>> nx2_retired_list_copies;
+    std::chrono::steady_clock::time_point gc_clock_last{};
+    u64 gc_clock_last_frame{};
+    double gc_fps_scale{1.0};
     boost::container::small_vector<std::pair<BufferId, DAddr>, 8> nx2_list_copy_requests;
     bool nx2_collect_list_copies{};
 };

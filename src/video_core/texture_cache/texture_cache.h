@@ -144,6 +144,19 @@ TextureCache<P>::TextureCache(Runtime& runtime_, Tegra::MaxwellDeviceMemoryManag
 }
 
 template <class P>
+u64 TextureCache<P>::ScaleTicksForFps(u64 base_ticks_60fps, u64 floor_ticks) const noexcept {
+    static const bool evict_by_presents = [] {
+        const char* value = std::getenv("EDEN_NX2_TC_EVICT_BY_PRESENTS");
+        return value != nullptr && value[0] == '1';
+    }();
+    if (evict_by_presents || gc_fps_scale >= 0.98) {
+        return base_ticks_60fps;
+    }
+    const u64 scaled = static_cast<u64>(static_cast<double>(base_ticks_60fps) * gc_fps_scale + 0.5);
+    return (std::max)(floor_ticks, (std::min)(base_ticks_60fps, scaled));
+}
+
+template <class P>
 void TextureCache<P>::RunGarbageCollector(bool out_of_memory) {
     bool high_priority_mode = false;
     bool aggressive_mode = false;
@@ -249,12 +262,13 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory) {
         high_priority_mode = out_of_memory || used_memory() >= expected_memory;
         aggressive_mode =
             allow_aggressive && (out_of_memory || used_memory() >= critical_memory);
-        ticks_to_destroy = aggressive_mode ? 10ULL : high_priority_mode ? 25ULL : 50ULL;
+        const u64 base_ticks = aggressive_mode ? 10ULL : high_priority_mode ? 25ULL : 50ULL;
+        ticks_to_destroy = ScaleTicksForFps(base_ticks, smart_gc_4gb ? 12ULL : 10ULL);
         if (!out_of_memory && used_memory() < critical_memory + 512_MiB) {
             const u64 effective_min_age =
                 (smart_gc_4gb && used_memory() >= critical_memory)
-                    ? (std::min)(min_age, u64{90})
-                    : min_age;
+                    ? ScaleTicksForFps((std::min)(min_age, u64{90}), 30ULL)
+                    : ScaleTicksForFps(min_age, 60ULL);
             ticks_to_destroy = (std::max)(ticks_to_destroy, effective_min_age);
         }
         // Fritchii v6.2 Thrash Guard: keep hot textures used in the last 12 frames alive under
@@ -440,10 +454,23 @@ void TextureCache<P>::RunGarbageCollector(bool out_of_memory) {
         const char* value = std::getenv("EDEN_NX2_TC_OLD_AGE");
         return value != nullptr ? std::strtoull(value, nullptr, 10) : 1800ULL;
     }();
-    if (high_priority_mode && old_age != 0 && frame_tick > old_age) {
+    const u64 effective_old_age = old_age != 0 ? ScaleTicksForFps(old_age, 120ULL) : 0ULL;
+    if (high_priority_mode && effective_old_age != 0 && frame_tick > effective_old_age) {
         evict_old_costly = true;
-        lru_cache.ForEachItemBelow(frame_tick - old_age, Cleanup);
+        lru_cache.ForEachItemBelow(frame_tick - effective_old_age, Cleanup);
         evict_old_costly = false;
+    }
+    static const bool commit_retire_enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_TC_COMMIT_RETIRE");
+        return value == nullptr || value[0] != '0';
+    }();
+    if (commit_retire_enabled && commit_critical) {
+        const u64 commit_retire_age = ScaleTicksForFps(7200ULL, 120ULL);
+        if (frame_tick > commit_retire_age) {
+            evict_old_costly = true;
+            lru_cache.ForEachItemBelow(frame_tick - commit_retire_age, Cleanup);
+            evict_old_costly = false;
+        }
     }
     Collect();
     if (out_of_memory || used_memory() >= critical_memory) {
@@ -1011,7 +1038,38 @@ void TextureCache<P>::TickFrame() {
         out_of_memory = failed != seen_failed_images;
         seen_failed_images = failed;
     }
-    if (out_of_memory || total_used_memory > minimum_memory) {
+    // Update real-time FPS scale every 10 frames (clamped to [2 fps, 60 fps]) so below 60 fps
+    // GC ages track wall-clock seconds instead of stalling 2x-3x longer at 20-30 fps.
+    if (frame_tick >= gc_clock_last_frame + 10) {
+        const auto now = std::chrono::steady_clock::now();
+        if (gc_clock_last.time_since_epoch().count() != 0) {
+            const double elapsed_sec =
+                std::chrono::duration<double>(now - gc_clock_last).count();
+            const double frames_elapsed = static_cast<double>(frame_tick - gc_clock_last_frame);
+            const double avg_frame_sec = (std::clamp)(elapsed_sec / frames_elapsed, 1.0 / 60.0, 0.5);
+            const double instant_scale = (1.0 / 60.0) / avg_frame_sec;
+            gc_fps_scale = gc_fps_scale * 0.7 + instant_scale * 0.3;
+        }
+        gc_clock_last = now;
+        gc_clock_last_frame = frame_tick;
+    }
+    if (frame_tick % 30 == 0) {
+        const std::optional<u64> sys_commit_room = Common::GetSystemCommitRoom();
+        const bool prev_critical = commit_critical;
+        commit_low = sys_commit_room.has_value() && *sys_commit_room < 2_GiB;
+        commit_critical = sys_commit_room.has_value() && *sys_commit_room < 1_GiB;
+        if (commit_critical != prev_critical) {
+            LOG_INFO(HW_GPU, "Texture cache system commit pressure: {} ({} MiB free)",
+                     commit_critical ? "CRITICAL" : "normal",
+                     sys_commit_room ? (*sys_commit_room >> 20) : 0ULL);
+        }
+    }
+    static const bool commit_retire_enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_TC_COMMIT_RETIRE");
+        return value == nullptr || value[0] != '0';
+    }();
+    if (out_of_memory || (commit_retire_enabled && commit_critical) ||
+        total_used_memory > minimum_memory) {
         RunGarbageCollector(out_of_memory);
     }
     if (out_of_memory) {
