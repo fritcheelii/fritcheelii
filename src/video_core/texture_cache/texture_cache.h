@@ -2816,7 +2816,7 @@ bool TextureCache<P>::UploadsByLayer(const ImageBase& image) noexcept {
         // own upload instead of the whole array's (Star Fox's portrait atlas and cutscene arrays).
         constexpr ImageFlagBits excluded = ImageFlagBits::Converted | ImageFlagBits::TrimmedLevels |
                                            ImageFlagBits::AsynchronousDecode |
-                                           ImageFlagBits::NonContiguous | ImageFlagBits::Rescaled;
+                                           ImageFlagBits::Rescaled;
         return image.guest_size_bytes >= PlainArrayUploadMinSize &&
                False(image.flags & excluded) && !image.info.is_sparse &&
                image.info.num_samples == 1 && image.info.size.depth == 1 &&
