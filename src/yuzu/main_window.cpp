@@ -2545,6 +2545,19 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     if (close_pending) {
         return;
     }
+    if (needs_restart_after_force_stop && type == StartGameType::Normal && !filename.isEmpty()) {
+        LOG_INFO(Frontend,
+                 "Restarting FritCheeLii cleanly for next launch after previous ForceStop");
+        UpdateUISettings();
+        game_list->SaveInterfaceLayout();
+        config->SaveAllValues();
+        if (QProcess::startDetached(QCoreApplication::applicationFilePath(),
+                                    QStringList{QStringLiteral("-g"), filename})) {
+            close_pending = true;
+            QCoreApplication::quit();
+            return;
+        }
+    }
     LOG_INFO(Frontend, "FritCheeLii starting...");
     report_session.reset();
     game_list->SetReportableProgramId(0);
@@ -2987,6 +3000,7 @@ void MainWindow::OnShutdownBeginDialog() {
 void MainWindow::OnEmulationStopTimeExpired() {
     if (QtCommon::emu_thread) {
         LOG_WARNING(Frontend, "The game hasn't stopped after the grace period; forcing it to stop");
+        needs_restart_after_force_stop = true;
         Common::Log::Stop();
         QtCommon::emu_thread->ForceStop();
         emu_terminate_timer.setSingleShot(true);
