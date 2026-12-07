@@ -418,7 +418,8 @@ bool IsOotTotalCacheBuilt() {
     s64 wt = 0;
     u64 entries = 0;
     rec_in >> sz >> wt >> entries;
-    return entries >= TotalRealGraphicsCount();
+    const u64 min_total = (TotalRealGraphicsCount() * 85) / 100;
+    return entries >= min_total && entries > FastEssentialGraphicsCount();
 }
 
 void UpdateBackgroundPrecache(bool active, u64 done, u64 total, u64 initial_total,

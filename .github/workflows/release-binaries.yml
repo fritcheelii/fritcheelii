@@ -465,6 +465,7 @@ jobs:
 
           ## What's New in v7.0.1
           - **Clean Auto-Restart After ForceStop:** Prevents the \`0xc0000005\` crash when launching a second session in the same window after an emulation \`ForceStop\` by cleanly restarting FritCheeLii directly into the selected game.
+          - **Total Shader Cache Detection Fix:** Recognizes the Total Shader Cache as built when \`precompiled.fork-v54.done\` reaches \`>= 85%\` of \`TotalRealGraphicsCount()\` (fixing false negatives when drivers deduplicate/skip pipelines, e.g. \`9,798\` vs \`10,117\`).
 
           ## What's New in v7.0
           - **Lichii \`nx2\` (post-\`build-453\` -> \`8faf43d\`) GPU/CPU/VRAM Ports:**

@@ -391,7 +391,8 @@ QWidget* Home::MakePage() {
         const u64 tot_total = tot_gfx + tot_cmp;
 
         const bool fast_ready = (recipe_done_entries > 0);
-        const bool full_ready = (recipe_done_entries >= tot_gfx);
+        const u64 min_total_gfx = (tot_gfx * 85) / 100;
+        const bool full_ready = (recipe_done_entries >= min_total_gfx && recipe_done_entries > init_gfx);
         std::error_code cache_ec;
         const bool has_any_cache =
             fast_ready || (compute_done_entries > 0) ||
