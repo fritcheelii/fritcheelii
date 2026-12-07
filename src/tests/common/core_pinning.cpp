@@ -150,6 +150,17 @@ TEST_CASE("Core pinning: 4 cores, 4 threads is skipped", "[common][core_pinning]
     CheckSkipped(plan);
 }
 
+TEST_CASE("Core pinning: 4 cores, 8 threads uniform SMT reserves back core",
+          "[common][core_pinning]") {
+    const auto processors = Uniform(4, 2);
+    const auto plan = Common::PlanGpuThreadPinning(processors);
+    CHECK(plan.performance_cores == 4);
+    CHECK(plan.back_core_reserved);
+    CHECK(plan.back == Ids(2, 2));
+    CHECK(plan.front == Concat(Ids(0, 2), Ids(4, 4)));
+    CHECK(plan.guest == plan.front);
+}
+
 TEST_CASE("Core pinning: 2 cores is skipped", "[common][core_pinning]") {
     for (const u32 threads : {1U, 2U}) {
         const auto plan = Common::PlanGpuThreadPinning(Uniform(2, threads));

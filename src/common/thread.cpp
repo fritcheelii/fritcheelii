@@ -743,10 +743,24 @@ void PinCurrentThread(PinnedRole role) {
                         plan.performance_cores, MinCoresForGpuThreadPinning);
             return PinnedCpuSets{};
         }
-        LOG_INFO(Common,
-                 "GPU thread pinning: front and back on a physical core each, guest cores on the "
-                 "other {} performance cores ({} logical processors)",
-                 plan.performance_cores - 2, plan.guest.size());
+        if (plan.back_core_reserved) {
+            const char* env_pin = std::getenv("FRITCHEELII_4CORE_PIN");
+            if (env_pin != nullptr && env_pin[0] == '0') {
+                LOG_INFO(Common,
+                         "GPU thread pinning (4c/8t SMT) disabled by FRITCHEELII_4CORE_PIN=0");
+                return PinnedCpuSets{};
+            }
+            LOG_INFO(Common,
+                     "GPU thread pinning (4c/8t SMT): GPUBack dedicated to 1 physical core, "
+                     "GpuFront/Guest/VulkanWorker on the other {} physical cores ({} logical "
+                     "processors)",
+                     plan.performance_cores - 1, plan.guest.size());
+        } else {
+            LOG_INFO(Common,
+                     "GPU thread pinning: front and back on a physical core each, guest cores on "
+                     "the other {} performance cores ({} logical processors)",
+                     plan.performance_cores - 2, plan.guest.size());
+        }
         return PinnedCpuSets{{plan.front.begin(), plan.front.end()},
                              {plan.back.begin(), plan.back.end()},
                              {plan.guest.begin(), plan.guest.end()}};
@@ -764,6 +778,18 @@ void PinCurrentThread(PinnedRole role) {
             LOG_WARNING(Common,
                         "GPU thread pinning skipped: {} physical performance cores, needs {}",
                         result.performance_cores, MinCoresForGpuThreadPinning);
+        } else if (result.back_core_reserved) {
+            const char* env_pin = std::getenv("FRITCHEELII_4CORE_PIN");
+            if (env_pin != nullptr && env_pin[0] == '0') {
+                LOG_INFO(Common,
+                         "GPU thread pinning (4c/8t SMT) disabled by FRITCHEELII_4CORE_PIN=0");
+                return GpuThreadPinning{};
+            }
+            LOG_INFO(Common,
+                     "GPU thread pinning (4c/8t SMT): GPUBack dedicated to 1 physical core, "
+                     "GpuFront/Guest/VulkanWorker on the other {} physical cores ({} logical "
+                     "processors)",
+                     result.performance_cores - 1, result.guest.size());
         } else {
             LOG_INFO(Common,
                      "GPU thread pinning: front and back on a physical core each, guest cores on "

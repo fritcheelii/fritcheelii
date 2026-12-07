@@ -25,13 +25,18 @@ struct LogicalProcessor {
 /// Physical cores of the fastest class needed before the GPU threads are pinned.
 constexpr std::size_t MinCoresForGpuThreadPinning = 6;
 
+/// A uniform 4-core/8-thread SMT CPU gets a 4-core plan: GPUBack gets 1 dedicated physical core
+/// and all other threads (GpuFront, GuestCore, VulkanWorker) share the remaining 3 cores.
+constexpr std::size_t CoresForGpuBackCorePinning = 4;
+
 /// Logical processor ids for each pinned role. All three are empty when the host has fewer than
-/// MinCoresForGpuThreadPinning performance cores.
+/// MinCoresForGpuThreadPinning performance cores and does not qualify for the 4c/8t plan.
 struct GpuThreadPinning {
     std::size_t performance_cores{};
     std::vector<u32> front;
     std::vector<u32> back;
     std::vector<u32> guest;
+    bool back_core_reserved{};
 };
 
 /// The split GPU thread's front and back each get a whole physical performance core, so no SMT
