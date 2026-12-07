@@ -5640,6 +5640,28 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline, boo
             pipeline->HasDynamicVertexInput()) {
             UpdateVertexInput(regs);
         }
+        static const bool fast_dyn_state = [] {
+            const char* const v = std::getenv("FRITCHEELII_FAST_DYN_STATE");
+            return v == nullptr || v[0] != '0';
+        }();
+        if (fast_dyn_state) {
+            UpdateViewportsState(regs);
+            UpdateBlendConstants(regs);
+            UpdateStencilFaces(regs);
+            UpdateLineWidth(regs);
+            if (VideoCommon::Nx2FastDraw::g_extended_dynamic_state) {
+                UpdateCullMode(regs);
+                UpdateDepthCompareOp(regs);
+                UpdateFrontFace(regs);
+                UpdateStencilOp(regs);
+                if (state_tracker.TouchStateEnable()) {
+                    UpdateDepthBoundsTestEnable(regs);
+                    UpdateDepthTestEnable(regs);
+                    UpdateDepthWriteEnable(regs);
+                    UpdateStencilTestEnable(regs);
+                }
+            }
+        }
         return;
     }
     auto& flags = maxwell3d->dirty.flags;

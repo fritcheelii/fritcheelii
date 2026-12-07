@@ -359,6 +359,62 @@ bool MethodOptEnabled() {
     return enabled;
 }
 
+bool FastDynStateEnabled() {
+    static const bool enabled = [] {
+        const char* const v = std::getenv("FRITCHEELII_FAST_DYN_STATE");
+        return v == nullptr || v[0] != '0';
+    }();
+    return enabled;
+}
+
+bool IsCoreDynamicStateMethod(u32 method) {
+    constexpr u32 viewports_start = MAXWELL3D_REG_INDEX(viewports);
+    constexpr u32 viewports_words =
+        Maxwell3D::Regs::NumViewports * (sizeof(Maxwell3D::Regs::Viewport) / sizeof(u32));
+    if (method >= viewports_start && method < viewports_start + viewports_words) {
+        return true;
+    }
+    constexpr u32 blend_color_start = MAXWELL3D_REG_INDEX(blend_color);
+    constexpr u32 blend_color_words = sizeof(Maxwell3D::Regs::BlendColor) / sizeof(u32);
+    if (method >= blend_color_start && method < blend_color_start + blend_color_words) {
+        return true;
+    }
+    switch (method) {
+    case MAXWELL3D_REG_INDEX(line_width_smooth):
+    case MAXWELL3D_REG_INDEX(line_width_aliased):
+    case MAXWELL3D_REG_INDEX(stencil_front_ref):
+    case MAXWELL3D_REG_INDEX(stencil_front_func_mask):
+    case MAXWELL3D_REG_INDEX(stencil_back_ref):
+    case MAXWELL3D_REG_INDEX(stencil_back_mask):
+    case MAXWELL3D_REG_INDEX(stencil_back_func_mask):
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool IsExtendedDynamicStateMethod(u32 method) {
+    constexpr u32 stencil_front_start = MAXWELL3D_REG_INDEX(stencil_front_op);
+    constexpr u32 stencil_op_words = sizeof(Maxwell3D::Regs::StencilOp) / sizeof(u32);
+    if (method >= stencil_front_start && method < stencil_front_start + stencil_op_words) {
+        return true;
+    }
+    constexpr u32 stencil_back_start = MAXWELL3D_REG_INDEX(stencil_back_op);
+    if (method >= stencil_back_start && method < stencil_back_start + stencil_op_words) {
+        return true;
+    }
+    switch (method) {
+    case MAXWELL3D_REG_INDEX(gl_cull_test_enabled):
+    case MAXWELL3D_REG_INDEX(gl_cull_face):
+    case MAXWELL3D_REG_INDEX(gl_front_face):
+    case MAXWELL3D_REG_INDEX(depth_test_enable):
+    case MAXWELL3D_REG_INDEX(depth_test_func):
+        return true;
+    default:
+        return false;
+    }
+}
+
 bool FrontOptEnabled() {
     static const bool enabled = [] {
         const char* const v = std::getenv("FRITCHEELII_FRONT_OPT");
@@ -410,12 +466,18 @@ bool Maxwell3D::IsFastDrawParameter(u32 method) {
                 const bool dyn_stream_word0 =
                     m >= streams && m < streams + Regs::NumVertexArrays * stream_words &&
                     ((m - streams) % stream_words) == 0;
-                const bool vb_dynamic = vb_static || dyn_format || dyn_stream_word0;
-                table[m] = static_cast<u8>((vb_static ? 1u : 0u) | (vb_dynamic ? 2u : 0u));
+                const bool core_dyn = FastDynStateEnabled() && IsCoreDynamicStateMethod(m);
+                const bool ext_dyn = IsExtendedDynamicStateMethod(m);
+                table[m] = static_cast<u8>(((vb_static || core_dyn) ? 1u : 0u) |
+                                           ((dyn_format || dyn_stream_word0) ? 2u : 0u) |
+                                           (ext_dyn ? 4u : 0u));
             }
             return table;
         }();
-        return (lut[method] & (VideoCommon::Nx2FastDraw::g_vertex_streams_dynamic ? 2u : 1u)) != 0;
+        const u8 allowed = static_cast<u8>(
+            1u | (VideoCommon::Nx2FastDraw::g_vertex_streams_dynamic ? 2u : 0u) |
+            (VideoCommon::Nx2FastDraw::g_extended_dynamic_state ? 4u : 0u));
+        return (lut[method] & allowed) != 0;
     }
     switch (method) {
     case MAXWELL3D_REG_INDEX(const_buffer.size):
@@ -435,7 +497,10 @@ bool Maxwell3D::IsFastDrawParameter(u32 method) {
     default:
         return DrawManager::IsInstanceLoopMethod(method) || IsFastDrawDeltaMethod(method) ||
                IsFastDrawVertexBuffer(method) || IsFastDrawNeutralMethod(method) ||
-               IsFastDrawReportOperand(method) || IsFastDrawVertexFormat(method);
+               IsFastDrawReportOperand(method) || IsFastDrawVertexFormat(method) ||
+               (FastDynStateEnabled() && IsCoreDynamicStateMethod(method)) ||
+               (VideoCommon::Nx2FastDraw::g_extended_dynamic_state &&
+                IsExtendedDynamicStateMethod(method));
     }
 }
 
@@ -448,6 +513,11 @@ bool Maxwell3D::IsFastDrawVertexFormat(u32 method) {
 }
 
 bool Maxwell3D::IsFastDrawNeutralMethod(u32 method) {
+    constexpr u32 const_color_start = MAXWELL3D_REG_INDEX(const_color_rendering);
+    constexpr u32 const_color_words = sizeof(Regs::ConstantColorRendering) / sizeof(u32);
+    if (method >= const_color_start && method < const_color_start + const_color_words) {
+        return true;
+    }
     switch (method) {
     // A counter reset only touches the query cache. The render enable condition decides whether
     // the next draws run (ShouldExecute, or host conditional rendering), not what they bind; a

@@ -70,6 +70,11 @@ inline std::atomic<bool> g_enabled{true};
 /// by the pipeline cache.
 inline bool g_vertex_streams_dynamic{};
 
+/// Whether extended dynamic state (cull, front face, depth test/func, stencil op) is active
+/// so those registers stay on the delta draw path without changing the pipeline key.
+/// Set by the pipeline cache (FRITCHEELII_FAST_DYN_STATE=0 overrides).
+inline bool g_extended_dynamic_state{};
+
 /// Any thread: whether fast draws run (always, unless a test turned them off). The rasterizer
 /// latches it per draw (on the thread that draws) and starts with a full resolve when it turns on.
 [[nodiscard]] inline bool Enabled() {
