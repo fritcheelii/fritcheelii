@@ -332,4 +332,8 @@ bool VfsRawCopyD(const VirtualDir& src, const VirtualDir& dest, std::size_t bloc
 // it attempts to create it and returns the new dir or nullptr on failure.
 VirtualDir GetOrCreateDirectoryRelative(const VirtualDir& rel, std::string_view path);
 
+// Reads `size` bytes from `offset` in doubling steps starting at 64 KiB, stopping on short read
+// so malformed/oversized container headers don't allocate more than the storage delivers.
+std::vector<u8> ReadDeliveredBytes(const VfsFile& file, std::size_t size, std::size_t offset = 0);
+
 } // namespace FileSys
