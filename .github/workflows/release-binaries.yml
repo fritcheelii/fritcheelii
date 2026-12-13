@@ -463,6 +463,12 @@ jobs:
           cat > notes.md <<EOF
           > **Updating from an older version?** Keep or copy your existing \`user\` folder into the new FritCheeLii folder to preserve your saves, settings, and compiled shader cache (no need to rebuild shaders!).
 
+          ## What's New in v7.5
+          - **Lichii \`build-650\` Wave 2 Ports (Switch 1 & Switch 2):**
+            - **Maxwell3D Macro Front Optimization (\`cd92133\` / #3151):** Combines \`executable\` and \`back_owned\` flags per method on \`FrontState\` and skips redundant \`TuringMacroJit\` FIFO pointer refreshes unless \`MME_DMA_READ_FIFOED\` mutates the FIFO.
+            - **Vulkan Disjoint Query Result Copies (\`a5102a6\` / #1369):** Splits overlapping \`vkCmdCopyBuffer\` destination regions in \`QueryCacheRuntime::SyncValues\` into disjoint intervals via \`NonOverlappingQueryCopies\`, preventing Vulkan validation/driver undefined behavior.
+            - **Ampere / Switch 2 Shader Lowering (\`12753ff\`, \`cdbfe85\`):** Lowers uniform-register \`FSEL\` (\`0xc08\`), \`USHF.R.S32[.W].HI\` uniform right shifts, \`FRND.F16\` RM/RP rounding modes, and closes unreachable self-branches after predicated \`EXIT\` loops.
+
           ## What's New in v7.4
           - **Lichii \`build-650\` Wave 1 Ports (Switch 1 & Switch 2):**
             - **Dynarmic O(1) Page-Bucketed Invalidation (\`f494b2a\`, \`e05445a\`):** Buckets \`BlockRangeInformation\` by 4 KiB page and bounds oversized range expansions for faster JIT \`IC IVAU\` invalidation.
@@ -520,7 +526,7 @@ jobs:
             --verify-tag \
             --draft \
             --prerelease \
-            --title "FritCheeLii v7.4" \
+            --title "FritCheeLii v7.5" \
             --notes-file notes.md
 
       - name: Delete temporary Actions artifacts

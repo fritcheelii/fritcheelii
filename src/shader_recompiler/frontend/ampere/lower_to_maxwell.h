@@ -66,6 +66,8 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
     std::vector<u32> call_links;
     bool main_exited = false;
     bool exit_seen = false;
+    bool predicated_exit_seen = false;
+    bool previous_unconditional_backward_branch = false;
     s64 last_reconvergence_target = 0;
     bool computed_branch = false; // a jump table: the program ends at its self-branch, not an EXIT
     bool uses_uniform_bank = false;
@@ -79,7 +81,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         uses_uniform_bank |= op == 0x987 ||
             ((op == 0x387 || op == 0x983) && instruction.Bits(91, 1));
         uses_uniform_bank |= op == 0x3c4 || op == 0x2bd || op == 0x896 || op == 0xf60 || op == 0xc11 || op == 0xd08 || op == 0xc0c || op == 0x986 || op == 0x9a8 || op == 0xc12 || op == 0xc17 || op == 0xe24 || op == 0xc24 || op == 0xd00 || op == 0xd09 || op == 0x9c3 || op == 0xc45 || op == 0x2a4 || op == 0x891 || op == 0x890 || op == 0x290 || op == 0x28c || op == 0x88c || op == 0x287 || op == 0x887 || op == 0x958 || op == 0xab9 || op == 0xabb || op == 0x899 || op == 0xc20 || op == 0xe21 || op == 0xe23 || op == 0xc02 ||
-                             op == 0x886 || op == 0x3c2 || op == 0xc82 || op == 0x882 || op == 0x292 || op == 0x892 || op == 0x291 || op == 0x981 || op == 0xc13 || op == 0xc10 || op == 0xc23 || op == 0x526 || op == 0x2be || op == 0x8a4 || op == 0xd05 || (op == 0x984 && instruction.Bits(91, 1)) || (op == 0x988 && instruction.Bits(91, 1)) || op == 0x89c || op == 0x883 || op == 0x2a5 || op == 0xd06 || op == 0xf63 || op == 0xf66 || op == 0xf69 || op == 0xc0b || op == 0x8a5 || op == 0x299 || op == 0xc09 || op == 0xc07 || (op == 0x81c && instruction.Bits(67, 1)) || op == 0xc0a ||
+                             op == 0x886 || op == 0x3c2 || op == 0xc82 || op == 0x882 || op == 0x292 || op == 0x892 || op == 0x291 || op == 0x981 || op == 0xc13 || op == 0xc10 || op == 0xc23 || op == 0x526 || op == 0x2be || op == 0x8a4 || op == 0xd05 || (op == 0x984 && instruction.Bits(91, 1)) || (op == 0x988 && instruction.Bits(91, 1)) || op == 0x89c || op == 0x883 || op == 0x2a5 || op == 0xd06 || op == 0xf63 || op == 0xf66 || op == 0xf69 || op == 0xc0b || op == 0x8a5 || op == 0x299 || op == 0xc09 || op == 0xc07 || op == 0xc08 || (op == 0x81c && instruction.Bits(67, 1)) || op == 0xc0a ||
                              (op == 0x83b && instruction.Bits(91, 1));
     }
     const auto address_of = [](u32 index) { return 0x50U + index * 8 + ((index + 1) / 3) * 8; };
@@ -120,7 +122,8 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         case 0x202: case 0x802: case 0x803: case 0x424: case 0x724: case 0x824: case 0xe24: case 0x227:
         case 0x810: case 0x819: case 0x845: case 0x906: case 0x820:
         case 0x812: case 0x589:
-        case 0x212: case 0x207: case 0x807: case 0x208: case 0x808:
+        case 0x212: case 0x207: case 0x807: case 0xa07: case 0xc07:
+        case 0x208: case 0x808: case 0xa08: case 0xc08:
         case 0x220: case 0xa20: case 0x221: case 0x421: case 0x621:
         case 0x223: case 0x423: case 0x623: case 0x823: case 0xa23:
         case 0x243: case 0x245: case 0x306:
@@ -285,6 +288,8 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             continue;
         u32 opcode = insn.Bits(0, 12);
         if (insn.Bits(12, 4) == 15) continue; // @!PT: never executes (compiler padding)
+        const bool after_unconditional_backward_branch = previous_unconditional_backward_branch;
+        previous_unconditional_backward_branch = false;
         std::optional<u32> active_link;
         u32 active_entry = 0;
         if (main_exited && (!geometry_exit || index * sizeof(Instruction) < geometry_exit->handler)) {
@@ -2982,8 +2987,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             break;
         }
         case 0x307: case 0xb07: { // FRND.F32, round to an integral floating-point value (0xb07: cbuf)
-            if (opcode == 0x307 &&
-                (insn.words[2] == 0x00100800 || insn.words[2] == 0x0010c800)) {
+            if (opcode == 0x307 && (insn.words[2] & ~0xc000U) == 0x00100800U) {
                 if (insn.Bits(24, 8) || (insn.words[1] & ~0x100000ffU) ||
                     (insn.words[3] & 0xc00001ffU))
                     return fail(index, "native half round mode");
@@ -3255,6 +3259,19 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const u32 dst = uniform_register(insn.Bits(16, 8)), low = uniform_register(insn.Bits(24, 8));
             const u32 shift = uniform_register(insn.Bits(32, 8)), high = uniform_register(insn.Bits(64, 8));
             const bool right = insn.Bits(76, 1) != 0, high_result = insn.Bits(80, 1) != 0;
+            if (low == 255 && !(insn.words[1] & ~0xffU) && dst != ~0U && dst != 255 &&
+                shift != ~0U && high != ~0U && (insn.words[2] & ~0x8ffU) == 0x08011400U &&
+                !(insn.words[3] & 0xc00001ffU)) {
+                // USHF.R.S32[.W].HI URd, URZ, URs, URhigh: signed right shift, as 0x219
+                // (Metroid Prime 4 NS2: USHF.R.S32.W.HI UR5, URZ, UR5, UR6).
+                const bool wrap = insn.Bits(75, 1) != 0;
+                if (!wrap)
+                    emit(0x3820000000000000ULL | predicate | 250 | (u64{shift} << 8) |
+                         (u64{31} << 20) | (u64{7} << 39));
+                emit(0x5c28000000000000ULL | predicate | dst | (u64{high} << 8) |
+                     (u64{wrap ? shift : 250U} << 20) | (u64{1} << 39) | (u64{1} << 48));
+                break;
+            }
             if (dst == ~0U || dst == 255 || low == ~0U || shift == ~0U || high == ~0U ||
                 insn.Bits(73, 2) != 3 ||
                 (insn.words[2] & ~0x000118ffU) != 0x08000600U)
@@ -3364,7 +3381,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             break;
         }
         case 0x207: case 0x807: case 0xa07: case 0xc07:
-        case 0x208: case 0x808: case 0xa08: { // Bitwise SEL / FSEL
+        case 0x208: case 0x808: case 0xa08: case 0xc08: { // Bitwise SEL / FSEL
             // FSEL applies the floating operand modifiers (negate/absolute) before selecting.
             const bool floating = (opcode & 0x1ff) == 0x008;
             const u32 a = operand(0, floating), b = operand(1, floating);
@@ -3951,17 +3968,29 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const s64 relative = static_cast<s64>(raw << 14) >> 14;
             const s64 target = s64{index} * 16 + 16 + relative;
             if (target < 0 || target % 16) return fail(index, "native branch destination alignment");
+            const bool no_prior_target_at_or_past = std::none_of(
+                relocations.begin(), relocations.end(), [index](const Relocation& relocation) {
+                    return relocation.target >= index;
+                });
             relocations.push_back({static_cast<u32>(result.instructions.size()), target / 16});
             emit(0xe24000000000000fULL | branch_predicate);
+            const bool unreachable_after_predicated_exit =
+                predicated_exit_seen && after_unconditional_backward_branch &&
+                no_prior_target_at_or_past && last_reconvergence_target < target;
             if (target == s64{index} * 16 && native_predicate == 7 &&
                 branch_predicate == (u64{7} << 16) &&
                 (computed_branch ||
-                 (exit_seen && last_reconvergence_target <= target &&
+                 ((exit_seen || unreachable_after_predicated_exit) &&
+                  last_reconvergence_target <= target &&
                   std::none_of(relocations.begin(), relocations.end(),
                                [index](const Relocation& relocation) {
                                    return relocation.target > index;
                                })))) {
                 return finish(index); // the closing self-branch
+            }
+            if (target < s64{index} * 16 && native_predicate == 7 &&
+                branch_predicate == (u64{7} << 16)) {
+                previous_unconditional_backward_branch = true;
             }
             break;
         }
@@ -4030,6 +4059,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 return fail(index, "native conditional/special EXIT");
             }
             if (insn.Bits(87, 4) != 7) {
+                predicated_exit_seen = true;
                 // @Pg EXIT Pc: exits when both hold; skip over a Pc-predicated EXIT unless Pg.
                 if (native_predicate != 7) {
                     relocations.push_back({static_cast<u32>(result.instructions.size()), index + 1});
@@ -4039,7 +4069,10 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 break;
             }
             result.instructions.push_back(0xe30000000000000fULL | predicate);
-            if (insn.Bits(12, 4) != 7) break;
+            if (insn.Bits(12, 4) != 7) {
+                predicated_exit_seen = true;
+                break;
+            }
             exit_seen = true;
             if (!barrier_tokens.empty()) return fail(index, "native unclosed reconvergence scope");
             if (call_targets.empty()) {

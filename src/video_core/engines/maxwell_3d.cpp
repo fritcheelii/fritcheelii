@@ -1329,11 +1329,16 @@ struct Maxwell3D::FrontState {
     /// The back's draw manager is in an instance loop (DrawMode::Instance): draw.end does nothing.
     bool instance_loop{};
 
+    struct MethodFlags {
+        bool executable : 1;
+        bool back_owned : 1;
+    };
+    std::array<MethodFlags, Regs::NUM_REGS> method_flags{};
+
     /// Registers a macro the back ran may have written (FrontRunOnBack), and their shadow RAM
     /// entries: the ring position after the last such macro, 0 once the front knows the value.
     std::array<u64, Regs::NUM_REGS> back_regs{};
     std::array<u64, Regs::NUM_REGS> back_shadow{};
-    std::bitset<Regs::NUM_REGS> back_owned; ///< back_regs or back_shadow set
     struct BackMacro {
         u32 start{};
         bool back{};                           ///< Runs on the back (else on the front)
@@ -1612,6 +1617,9 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
         front->control = shadow_state.shadow_ram_control;
         front->skip_same = SkipSameValueWrites() && FrontSkipSame();
         front->split_start = split.Starts();
+        for (u32 method = 0; method < Regs::NUM_REGS; ++method) {
+            front->method_flags[method].executable = execution_mask[method];
+        }
         front->executing_macro = executing_macro;
         front->parameters = std::move(macro_params);
         macro_params.clear();
@@ -1658,7 +1666,8 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
     // As ProcessShadowRam does on the back. A register a macro the back ran may have written is
     // the front's again, and its write is sent even if the front's copies hold the value.
     u32 value = argument;
-    bool shadow_kept = !(fs.back_owned[method] && FrontTakeOver(split, fs, method));
+    const auto flags = fs.method_flags[method];
+    bool shadow_kept = !(flags.back_owned && FrontTakeOver(split, fs, method));
     if (fs.control == Regs::ShadowRamControl::Track ||
         fs.control == Regs::ShadowRamControl::TrackWithFilter) {
         shadow_kept = shadow_kept && fs.shadow[method] == argument;
@@ -1673,13 +1682,13 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         fs.control_writes[fs.control_count++ % fs.control_writes.size()] = {
             argument, static_cast<u32>(fs.control), from_macro ? 2U : 1U};
     }
-    if (execution_mask[method] && FrontSkipsLoopWrite(fs, method, value, shadow_kept)) {
+    if (flags.executable && FrontSkipsLoopWrite(fs, method, value, shadow_kept)) {
         if (Profile::Enabled()) [[unlikely]] {
             Profile::Add(Profile::Counter::SameValueWrites, 1);
         }
         return;
     }
-    if (!execution_mask[method]) {
+    if (!flags.executable) {
         // Nothing would change on the back: CallMethod and ConsumeSinkImpl skip same-value state
         // writes, and the shadow RAM (tracked by default) holds the value already.
         if (fs.regs[method] == value && shadow_kept && fs.skip_same) {
@@ -1733,10 +1742,10 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         fs.sink_pending = false;
     } else {
         split.Method(this, method, argument, is_last_call, nullptr, Writes::Noted);
-        fs.sink_pending = !execution_mask[method];
+        fs.sink_pending = !flags.executable;
     }
     // A write the back only keeps for later (its method sink) runs nothing there yet.
-    if (from_macro || execution_mask[method]) {
+    if (from_macro || flags.executable) {
         FrontNoteWrites(split, fs, method, 1);
     }
     if (method == MAXWELL3D_REG_INDEX(report_semaphore.query)) {
@@ -1808,7 +1817,7 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
     }
     // What CallMultiMethod does to the registers on the back, then one entry for all the words
     // (sent whatever the front's copies hold).
-    if (fs.back_owned[method]) {
+    if (fs.method_flags[method].back_owned) {
         FrontTakeOver(split, fs, method);
     }
     constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
@@ -1912,23 +1921,27 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         engine.native_interpreter.active_dram = &native_data_ram;
         const auto parameter_count = fs.parameters.size();
         const auto read = [&](u32 address) {
-            if (address >= Regs::NUM_REGS) {
-                return 0U;
-            }
-            return fs.back_owned[address] ? FrontRegister(split, fs, address) : fs.regs[address];
+            return address >= Regs::NUM_REGS ? 0U
+                   : fs.method_flags[address].back_owned ? FrontRegister(split, fs, address)
+                                                         : fs.regs[address];
         };
-        const auto emit = [&](u32 address, u32 value) {
-            if (address >= MacroRegistersStart) {
-                return false;
-            }
+        constexpr u32 dma_read = 0x157, dma_read_fifoed = 0x158;
+        const auto write = [&](u32 address, u32 value) {
             FrontWrite(split, fs, address, value, true, true);
             // MME_DMA_READ (into data RAM) and MME_DMA_READ_FIFOED (into the load FIFO).
-            if (address == 0x157 || address == 0x158) {
+            if (address == dma_read || address == dma_read_fifoed) {
                 FrontDmaRead(split, fs, method, address, value);
             }
-            return true;
         };
 #ifdef ARCHITECTURE_x86_64
+        const auto emit = [&](u32 address, u32 value) {
+            using Emit = TuringMacroJit::EmitResult;
+            if (address >= MacroRegistersStart) {
+                return Emit::Rejected;
+            }
+            write(address, value);
+            return address == dma_read_fifoed ? Emit::FifoChanged : Emit::Accepted;
+        };
         if (!engine.native_jit) {
             engine.native_jit = std::make_shared<TuringMacroJit>();
         }
@@ -1936,6 +1949,13 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         const auto result = engine.native_jit->Execute(
             start, fs.parameters, std::span<u32>{native_data_ram}, read, emit);
 #else
+        const auto emit = [&](u32 address, u32 value) {
+            if (address >= MacroRegistersStart) {
+                return false;
+            }
+            write(address, value);
+            return true;
+        };
         const auto result =
             engine.native_interpreter.Execute(engine.native_code, start, fs.parameters, read, emit);
 #endif
@@ -2091,7 +2111,7 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
         if (tracked) {
             fs.back_shadow[written] = position;
         }
-        fs.back_owned[written] = true;
+        fs.method_flags[written].back_owned = true;
     }
     if (BackMacroChecks() != 0) [[unlikely]] {
         auto& stats = BackStats();
@@ -2204,7 +2224,7 @@ u32 Maxwell3D::FrontRegister(VideoCommon::GpuSplit& split, FrontState& fs, u32 m
         }
         fs.regs[method] = regs.reg_array[method];
         fs.back_regs[method] = 0;
-        fs.back_owned[method] = fs.back_shadow[method] != 0;
+        fs.method_flags[method].back_owned = fs.back_shadow[method] != 0;
     }
     return fs.regs[method];
 }
@@ -2231,7 +2251,7 @@ bool Maxwell3D::FrontTakeOver(VideoCommon::GpuSplit& split, FrontState& fs, u32 
     if (tracked) {
         fs.back_shadow[method] = 0;
     }
-    fs.back_owned[method] = fs.back_shadow[method] != 0;
+    fs.method_flags[method].back_owned = fs.back_shadow[method] != 0;
     return differs;
 }
 
@@ -2464,7 +2484,9 @@ void Maxwell3D::FrontVerify(VideoCommon::GpuSplit& split, FrontState& fs) {
     }
     fs.back_regs.fill(0);
     fs.back_shadow.fill(0);
-    fs.back_owned.reset();
+    for (auto& flags : fs.method_flags) {
+        flags.back_owned = false;
+    }
     static u64 control_differences{};
     if ((fs.control != shadow_state.shadow_ram_control ||
          fs.shadow[MAXWELL3D_REG_INDEX(shadow_ram_control)] != shadow_state.reg_array[MAXWELL3D_REG_INDEX(shadow_ram_control)] ||
