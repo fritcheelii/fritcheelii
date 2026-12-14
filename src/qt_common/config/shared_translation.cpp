@@ -477,6 +477,13 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
 
     // Linux
     INSERT(UISettings, enable_gamemode, tr("Enable Gamemode"), QString());
+#ifdef _WIN32
+    INSERT(UISettings, windows_turbo_power,
+           tr("Windows Turbo Power Mode (Max Performance while playing)"),
+           tr("Automatically switches Windows to Ultimate/High Performance + High CPU Priority "
+              "while a game is running, and restores your previous power plan (e.g. Balanced) "
+              "when stopping or exiting."));
+#endif
 #ifdef __unix__
     INSERT(UISettings, gui_force_x11, tr("Force X11 as Graphics Backend"), QString());
     INSERT(UISettings, gui_hide_backend_warning, QString(), QString());

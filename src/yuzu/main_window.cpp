@@ -9,9 +9,11 @@
 #endif
 
 #include <cstdlib>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QGroupBox>
 #include <QLabel>
 #include <QLocale>
 #include <QProcess>
@@ -22,6 +24,9 @@
 #include "common/game_presets.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
+#ifdef _WIN32
+#include "common/windows/power_mode.h"
+#endif
 #include "frontend_common/settings_generator.h"
 #include "render/performance_overlay.h"
 #include "yuzu/fritchii/fritchii_ui.h"
@@ -740,6 +745,9 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 }
 
 MainWindow::~MainWindow() {
+#ifdef _WIN32
+    Common::Windows::LeaveTurboPowerMode();
+#endif
     if (nup_cancel) {
         nup_cancel->store(true);
     }
@@ -1417,6 +1425,20 @@ void MainWindow::InitializeWidgets() {
                 dock_status_button->repaint();
             });
     statusBar()->insertPermanentWidget(0, dock_status_button);
+
+#ifdef _WIN32
+    power_mode_button = new QPushButton();
+    power_mode_button->setObjectName(QStringLiteral("PowerModeStatusBarButton"));
+    power_mode_button->setCheckable(true);
+    power_mode_button->setFocusPolicy(Qt::NoFocus);
+    connect(power_mode_button, &QPushButton::clicked, this,
+            &MainWindow::OnToggleWindowsPowerMode);
+    power_mode_button->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(power_mode_button, &QPushButton::customContextMenuRequested, this,
+            [this](const QPoint&) { OnWindowsTweaksDialog(); });
+    UpdateWindowsPowerButton();
+    statusBar()->insertPermanentWidget(0, power_mode_button);
+#endif
 
     // Setup GPU Accuracy button
     gpu_accuracy_button = new QPushButton();
@@ -2150,6 +2172,10 @@ void MainWindow::ConnectMenuEvents() {
         Nx2SwitchesDialog dialog(this);
         dialog.exec();
     });
+#ifdef _WIN32
+    ui->menu_Tools->addAction(tr("Otimizações do Windows..."), this,
+                              &MainWindow::OnWindowsTweaksDialog);
+#endif
 
     // Help
     connect_menu(ui->action_Root_Data_Folder, &MainWindow::OnOpenRootDataFolder);
@@ -2912,6 +2938,12 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     }
 
     emulation_running = true;
+#ifdef _WIN32
+    if (UISettings::values.windows_turbo_power.GetValue()) {
+        Common::Windows::EnterTurboPowerMode();
+    }
+    UpdateWindowsPowerButton();
+#endif
     if (ui->action_Fullscreen->isChecked()) {
         ShowFullscreen();
     } else if (!(ui->action_Single_Window_Mode->isChecked() ? isMaximized()
@@ -3142,6 +3174,10 @@ void MainWindow::OnEmulationStopped() {
 
     discord_rpc->Update();
     Common::FeralGamemode::Stop();
+#ifdef _WIN32
+    Common::Windows::LeaveTurboPowerMode();
+    UpdateWindowsPowerButton();
+#endif
 
     // The emulation is stopped, so closing the window or not does not matter anymore
     disconnect(render_window, &GRenderWindow::Closed, this, &MainWindow::OnStopGame);
@@ -4492,6 +4528,9 @@ void MainWindow::OnConfigure() {
     const bool old_discord_presence = UISettings::values.enable_discord_presence.GetValue();
     const auto old_language_index = Settings::values.language_index.GetValue();
     const bool old_gamemode = UISettings::values.enable_gamemode.GetValue();
+#ifdef _WIN32
+    const bool old_win_turbo = UISettings::values.windows_turbo_power.GetValue();
+#endif
 #ifdef __unix__
     const bool old_force_x11 = UISettings::values.gui_force_x11.GetValue();
 #endif
@@ -4563,6 +4602,18 @@ void MainWindow::OnConfigure() {
     if (UISettings::values.enable_gamemode.GetValue() != old_gamemode) {
         SetGamemodeEnabled(UISettings::values.enable_gamemode.GetValue());
     }
+#ifdef _WIN32
+    if (UISettings::values.windows_turbo_power.GetValue() != old_win_turbo) {
+        if (emulation_running) {
+            if (UISettings::values.windows_turbo_power.GetValue()) {
+                Common::Windows::EnterTurboPowerMode();
+            } else {
+                Common::Windows::LeaveTurboPowerMode();
+            }
+        }
+        UpdateWindowsPowerButton();
+    }
+#endif
 #ifdef __unix__
     if (UISettings::values.gui_force_x11.GetValue() != old_force_x11) {
         GraphicsBackend::SetForceX11(UISettings::values.gui_force_x11.GetValue());
@@ -6507,11 +6558,161 @@ void MainWindow::UpdateStatusButtons() {
     UpdateAPIText();
     UpdateGPUAccuracyButton();
     UpdateDockedButton();
+#ifdef _WIN32
+    UpdateWindowsPowerButton();
+#endif
     UpdateFilterText();
     UpdateAAText();
     UpdateFrameGenButton();
     UpdateVolumeUI();
 }
+
+#ifdef _WIN32
+void MainWindow::UpdateWindowsPowerButton() {
+    if (power_mode_button == nullptr) {
+        return;
+    }
+    const bool turbo_pref = UISettings::values.windows_turbo_power.GetValue();
+    const bool turbo_now = Common::Windows::IsTurboPowerActive();
+    const std::string plan_raw = Common::Windows::GetActivePowerPlanName();
+    const QString plan_name =
+        plan_raw.empty() ? tr("Desconhecido") : QString::fromStdString(plan_raw);
+
+    power_mode_button->setChecked(turbo_now || turbo_pref);
+    if (turbo_now) {
+        power_mode_button->setText(tr("PWR: TURBO"));
+        power_mode_button->setStyleSheet(QStringLiteral(
+            "QPushButton { color: #fbbf24; font-weight: bold; }"));
+    } else if (turbo_pref) {
+        power_mode_button->setText(tr("PWR: TURBO (ARMADO)"));
+        power_mode_button->setStyleSheet(QStringLiteral(
+            "QPushButton { color: #38bdf8; font-weight: bold; }"));
+    } else {
+        power_mode_button->setText(tr("PWR: SUAVE"));
+        power_mode_button->setStyleSheet(QString());
+    }
+
+    const QString mode_desc = turbo_now
+        ? tr("Modo Turbo ATIVO agora (Desempenho Máximo + Prioridade Alta).")
+        : (turbo_pref
+               ? tr("Modo Turbo ARMADO: ativará Desempenho Máximo ao iniciar um jogo.")
+               : tr("Modo Suave ativo (Prioridade Acima do Normal + Timer 0.5ms, menor temperatura)."));
+    power_mode_button->setToolTip(
+        tr("%1\nPlano real do Windows: %2\nClique esq.: Alternar Suave/Turbo  |  Clique dir.: Otimizações do Windows")
+            .arg(mode_desc, plan_name));
+}
+
+void MainWindow::OnWindowsTweaksDialog() {
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("Otimizações do Windows — FritCheeLii"));
+    dlg.setMinimumWidth(480);
+
+    auto* root = new QVBoxLayout(&dlg);
+
+    auto* grp_safe = new QGroupBox(tr("Ajustes Seguros (sem Admin)"), &dlg);
+    auto* lay_safe = new QVBoxLayout(grp_safe);
+
+    const std::string plan_raw = Common::Windows::GetActivePowerPlanName();
+    const QString plan_name =
+        plan_raw.empty() ? tr("Desconhecido") : QString::fromStdString(plan_raw);
+    auto* lbl_plan = new QLabel(tr("Plano de energia ativo agora no Windows: %1").arg(plan_name), grp_safe);
+    lay_safe->addWidget(lbl_plan);
+
+    auto* chk_turbo = new QCheckBox(
+        tr("Modo Turbo em jogo (Desempenho Máximo + Prioridade Alta; restaura ao sair)"),
+        grp_safe);
+    chk_turbo->setChecked(UISettings::values.windows_turbo_power.GetValue());
+    connect(chk_turbo, &QCheckBox::toggled, this, [this, lbl_plan](bool checked) {
+        UISettings::values.windows_turbo_power.SetValue(checked);
+        if (emulation_running) {
+            if (checked) {
+                Common::Windows::EnterTurboPowerMode();
+            } else {
+                Common::Windows::LeaveTurboPowerMode();
+            }
+        }
+        UpdateWindowsPowerButton();
+        const std::string cur_raw = Common::Windows::GetActivePowerPlanName();
+        const QString cur_name =
+            cur_raw.empty() ? tr("Desconhecido") : QString::fromStdString(cur_raw);
+        lbl_plan->setText(tr("Plano de energia ativo agora no Windows: %1").arg(cur_name));
+    });
+    lay_safe->addWidget(chk_turbo);
+
+    auto* chk_dvr = new QCheckBox(
+        tr("Modo de Jogo ON + GameDVR OFF (evita perda de VRAM/1% Low por gravação oculta)"),
+        grp_safe);
+    chk_dvr->setChecked(Common::Windows::IsGameDvrOptimized());
+    connect(chk_dvr, &QCheckBox::toggled, this, [](bool checked) {
+        Common::Windows::SetGameDvrOptimized(checked);
+    });
+    lay_safe->addWidget(chk_dvr);
+
+    auto* chk_fso = new QCheckBox(
+        tr("Desativar Otimizações de Tela Cheia + Corrigir DPI no FritCheeLii"),
+        grp_safe);
+    chk_fso->setChecked(Common::Windows::IsSelfFsoDpiDisabled());
+    connect(chk_fso, &QCheckBox::toggled, this, [](bool checked) {
+        Common::Windows::SetSelfFsoDpiDisabled(checked);
+    });
+    lay_safe->addWidget(chk_fso);
+
+    root->addWidget(grp_safe);
+
+    auto* grp_diag = new QGroupBox(tr("Diagnóstico do Sistema (Somente Leitura)"), &dlg);
+    auto* lay_diag = new QVBoxLayout(grp_diag);
+    const bool vbs_on = Common::Windows::IsVbsRegistryEnabled();
+    const bool hags_on = Common::Windows::IsHagsRegistryEnabled();
+    auto* lbl_vbs = new QLabel(
+        tr("• VBS / Integridade de Memória: %1")
+            .arg(vbs_on ? tr("ATIVO (desativar pode liberar +3% a 10% de FPS/1% Low)")
+                        : tr("DESATIVADO (ótimo para desempenho)")),
+        grp_diag);
+    auto* lbl_hags = new QLabel(
+        tr("• HAGS (Agendamento de GPU): %1")
+            .arg(hags_on ? tr("ATIVO (em GPUs 4GB VRAM pode usar mais memória)")
+                         : tr("DESATIVADO (recomendado para 4GB VRAM/emuladores)")),
+        grp_diag);
+    auto* lbl_hint = new QLabel(
+        tr("Dica: ajustes de VBS/HAGS/Defender exigem Admin e podem ser feitos pelo W3Y Game Booster."),
+        grp_diag);
+    lbl_hint->setWordWrap(true);
+    lay_diag->addWidget(lbl_vbs);
+    lay_diag->addWidget(lbl_hags);
+    lay_diag->addWidget(lbl_hint);
+    root->addWidget(grp_diag);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dlg);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    root->addWidget(buttons);
+
+    dlg.exec();
+}
+
+void MainWindow::OnToggleWindowsPowerMode() {
+    const bool next_turbo = !UISettings::values.windows_turbo_power.GetValue();
+    UISettings::values.windows_turbo_power.SetValue(next_turbo);
+
+    if (emulation_running) {
+        if (next_turbo) {
+            Common::Windows::EnterTurboPowerMode();
+            statusBar()->showMessage(
+                tr("Modo Turbo ativado (Desempenho Máximo + Prioridade Alta)."), 4000);
+        } else {
+            Common::Windows::LeaveTurboPowerMode();
+            statusBar()->showMessage(
+                tr("Modo Suave restaurado (plano original do Windows)."), 4000);
+        }
+    } else {
+        statusBar()->showMessage(
+            next_turbo
+                ? tr("Modo Turbo armado: ativará Desempenho Máximo ao iniciar o jogo.")
+                : tr("Modo Suave selecionado (padrão mais frio)."),
+            4000);
+    }
+    UpdateWindowsPowerButton();
+}
+#endif
 
 // TODO(crueter): Use this for game list stuff
 void MainWindow::UpdateUISettings() {

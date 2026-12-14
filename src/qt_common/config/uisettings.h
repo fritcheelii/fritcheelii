@@ -150,6 +150,10 @@ struct Values {
                                             false,
 #endif
                                             "enable_gamemode", Category::UiGeneral};
+#ifdef _WIN32
+    SwitchableSetting<bool> windows_turbo_power{linkage, false, "windows_turbo_power",
+                                                Category::UiGeneral};
+#endif
 #ifdef __unix__
     SwitchableSetting<bool> gui_force_x11{linkage, false, "gui_force_x11", Category::UiGeneral};
     Setting<bool> gui_hide_backend_warning{linkage, false, "gui_hide_backend_warning",

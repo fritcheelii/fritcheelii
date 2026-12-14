@@ -423,6 +423,10 @@ private slots:
     void OnTasReset();
     void OnToggleGraphicsAPI();
     void OnToggleDockedMode();
+#ifdef _WIN32
+    void OnToggleWindowsPowerMode();
+    void OnWindowsTweaksDialog();
+#endif
     void OnToggleGpuAccuracy();
     void OnToggleAdaptingFilter();
     void OnConfigurePerGame();
@@ -504,6 +508,9 @@ private:
     void SetUpFritchiiUi();
     void OnApplicationChanged(u64 program_id);
     void UpdateDockedButton();
+#ifdef _WIN32
+    void UpdateWindowsPowerButton();
+#endif
     void UpdateAPIText();
     void UpdateFilterText();
     void UpdateAAText();
@@ -600,6 +607,9 @@ private:
     QWidget* legacy_status_holder = nullptr;
     QPushButton* refresh_button = nullptr;
     QPushButton* dock_status_button = nullptr;
+#ifdef _WIN32
+    QPushButton* power_mode_button = nullptr;
+#endif
     QPushButton* filter_status_button = nullptr;
     QPushButton* aa_status_button = nullptr;
     QPushButton* post_shader_status_button = nullptr;
