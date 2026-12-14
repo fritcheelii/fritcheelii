@@ -363,7 +363,20 @@ void MainWindow::SetUpFritchiiUi() {
         const QSize sz = menu.sizeHint();
         menu.exec(overlay_button->mapToGlobal(QPoint(0, -sz.height())));
     });
-    statusBar()->insertPermanentWidget(2, overlay_button);
+    int next_idx = 2;
+#ifdef _WIN32
+    if (power_mode_button != nullptr) {
+        statusBar()->removeWidget(power_mode_button);
+        statusBar()->insertPermanentWidget(next_idx++, power_mode_button);
+        power_mode_button->show();
+    }
+#endif
+    if (volume_button != nullptr) {
+        statusBar()->removeWidget(volume_button);
+        statusBar()->insertPermanentWidget(next_idx++, volume_button);
+        volume_button->show();
+    }
+    statusBar()->insertPermanentWidget(next_idx, overlay_button);
 
     // Fritchii Home screen + left slim icon rail + top-right Saves, Shader Cache & Credits buttons.
     FritchiiUi::HomeHooks home{

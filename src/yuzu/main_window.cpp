@@ -6582,11 +6582,13 @@ void MainWindow::UpdateWindowsPowerButton() {
     if (turbo_now) {
         power_mode_button->setText(tr("PWR: TURBO"));
         power_mode_button->setStyleSheet(QStringLiteral(
-            "QPushButton { color: #fbbf24; font-weight: bold; }"));
+            "QPushButton { background: transparent; border: none; padding: 3px 10px; border-radius: 6px; color: #fbbf24; font-weight: bold; }"
+            "QPushButton:hover { background: #1f1f24; color: #fde68a; }"));
     } else if (turbo_pref) {
         power_mode_button->setText(tr("PWR: TURBO (ARMADO)"));
         power_mode_button->setStyleSheet(QStringLiteral(
-            "QPushButton { color: #38bdf8; font-weight: bold; }"));
+            "QPushButton { background: transparent; border: none; padding: 3px 10px; border-radius: 6px; color: #38bdf8; font-weight: bold; }"
+            "QPushButton:hover { background: #1f1f24; color: #7dd3fc; }"));
     } else {
         power_mode_button->setText(tr("PWR: SUAVE"));
         power_mode_button->setStyleSheet(QString());
