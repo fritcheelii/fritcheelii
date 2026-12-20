@@ -48,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           retry() { local n; for n in 1 2 3 4; do "$@" && return 0; echo "::warning::attempt $n of '$*' failed; retrying" >&2; sleep $((n * 30)); done; return 1; }
-          tag="v7.6"
+          tag="v7.8"
           if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$tag" >/dev/null 2>&1; then
             retry gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/$tag" \
               -f "sha=$GITHUB_SHA" -F "force=true"
@@ -331,12 +331,12 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path "build/release/bin/cheezyemu.exe") {
-            Move-Item -Force "build/release/bin/cheezyemu.exe" "build/release/bin/FritCheeLii v7.6.exe"
+            Move-Item -Force "build/release/bin/cheezyemu.exe" "build/release/bin/FritCheeLii v7.8.exe"
           }
-          if (-not (Test-Path "build/release/bin/FritCheeLii v7.6.exe")) {
-            throw "build/release/bin/FritCheeLii v7.6.exe was not produced"
+          if (-not (Test-Path "build/release/bin/FritCheeLii v7.8.exe")) {
+            throw "build/release/bin/FritCheeLii v7.8.exe was not produced"
           }
-          windeployqt --release --no-translations "build/release/bin/FritCheeLii v7.6.exe"
+          windeployqt --release --no-translations "build/release/bin/FritCheeLii v7.8.exe"
 
       - name: Upload Windows binary
         if: startsWith(matrix.platform, 'windows')
@@ -454,7 +454,7 @@ jobs:
         run: |
           set -euo pipefail
           retry() { local n; for n in 1 2 3 4; do "$@" && return 0; echo "::warning::attempt $n of '$*' failed; retrying" >&2; sleep $((n * 30)); done; return 1; }
-          tag="v7.6"
+          tag="v7.8"
           tag_sha=$(retry gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq '.object.sha')
           if [ "$tag_sha" != "$GITHUB_SHA" ]; then
             echo "Release tag ${tag} points to $tag_sha instead of $GITHUB_SHA"

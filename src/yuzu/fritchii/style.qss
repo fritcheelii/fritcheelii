@@ -142,8 +142,7 @@ QStatusBar::item { border: none; }
 QStatusBar QLabel { color: #9a9aa8; padding: 0 6px; }
 QPushButton#TogglableStatusBarButton, QPushButton#DockingStatusBarButton,
 QPushButton#OotFpsStatusBarButton, QPushButton#GPUStatusBarButton,
-QPushButton#RendererStatusBarButton, QPushButton#RefreshButton,
-QPushButton#PowerModeStatusBarButton {
+QPushButton#RendererStatusBarButton, QPushButton#RefreshButton {
     background: transparent;
     border: none;
     color: #9a9aa8;
@@ -152,8 +151,7 @@ QPushButton#PowerModeStatusBarButton {
 }
 QPushButton#TogglableStatusBarButton:hover, QPushButton#DockingStatusBarButton:hover,
 QPushButton#OotFpsStatusBarButton:hover, QPushButton#GPUStatusBarButton:hover,
-QPushButton#RendererStatusBarButton:hover, QPushButton#RefreshButton:hover,
-QPushButton#PowerModeStatusBarButton:hover {
+QPushButton#RendererStatusBarButton:hover, QPushButton#RefreshButton:hover {
     background: #1f1f24;
     color: #ececf1;
 }
