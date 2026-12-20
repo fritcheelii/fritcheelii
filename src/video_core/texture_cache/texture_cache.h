@@ -1117,9 +1117,10 @@ typename P::ImageView& TextureCache<P>::GetImageView(ImageViewId id) noexcept {
 
 template <class P>
 typename P::ImageView& TextureCache<P>::GetImageView(u32 index) noexcept {
-    // Not compute!
-    const auto image_view_id = VisitImageView(index, false);
-    return slot_image_views[image_view_id];
+    // NXEmu #925: Visiting can rescale aliases and delete the view; FillImageViews retries until stable.
+    std::array<ImageViewInOut, 1> views{{{.index = index}}};
+    FillImageViews(views, false, false);
+    return slot_image_views[views[0].id];
 }
 
 template <class P>
@@ -1523,6 +1524,10 @@ bool TextureCache<P>::RescaleRenderTargets() {
         }
         check_rescale(render_targets.depth_buffer_id, tmp_depth_image);
 
+        if (has_deleted_images) {
+            // NXEmu #925: Images found before a deletion can be gone; re-find before rescaling.
+            continue;
+        }
         if (can_rescale) {
             rescaled = any_rescaled || scale_rating >= 2;
             const auto scale_up = [this](ImageId image_id) {
@@ -1674,35 +1679,41 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
     } clearing_scope{clearing_render_targets};
     clearing_render_targets = is_clear;
     auto& flags = maxwell3d->dirty.flags;
-    if (!flags[Dirty::RenderTargets]) {
+    constexpr int MAX_PASSES = 2;
+    int passes = 0;
+    const auto prepare_targets = [&] {
         for (size_t index = 0; index < NUM_RT; ++index) {
             ImageViewId& color_buffer_id = render_targets.color_buffer_ids[index];
             PrepareImageView(color_buffer_id, true, is_clear && IsFullClear(color_buffer_id));
-            NoteRenderTarget(color_buffer_id);
         }
-        const ImageViewId depth_buffer_id = render_targets.depth_buffer_id;
+        ImageViewId& depth_buffer_id = render_targets.depth_buffer_id;
         PrepareImageView(depth_buffer_id, DepthStencilWritable(is_clear),
                          is_clear && IsFullClear(depth_buffer_id));
-        NoteRenderTarget(depth_buffer_id);
-        return;
+    };
+    if (!flags[Dirty::RenderTargets]) {
+        prepare_targets();
+        ++passes;
+        if (!flags[Dirty::RenderTargets]) {
+            for (const ImageViewId color_buffer_id : render_targets.color_buffer_ids) {
+                NoteRenderTarget(color_buffer_id);
+            }
+            NoteRenderTarget(render_targets.depth_buffer_id);
+            return;
+        }
     }
 
     const VideoCommon::RenderTargets previous_render_targets = render_targets;
-    const bool rescaled = RescaleRenderTargets();
-    if (is_rescaling != rescaled) {
-        flags[Dirty::RescaleViewports] = true;
-        flags[Dirty::RescaleScissors] = true;
-        is_rescaling = rescaled;
-    }
-
-    for (size_t index = 0; index < NUM_RT; ++index) {
-        ImageViewId& color_buffer_id = render_targets.color_buffer_ids[index];
-        PrepareImageView(color_buffer_id, true, is_clear && IsFullClear(color_buffer_id));
-    }
+    do {
+        const bool rescaled = RescaleRenderTargets();
+        if (is_rescaling != rescaled) {
+            flags[Dirty::RescaleViewports] = true;
+            flags[Dirty::RescaleScissors] = true;
+            is_rescaling = rescaled;
+        }
+        prepare_targets();
+        ++passes;
+    } while (flags[Dirty::RenderTargets] && passes < MAX_PASSES);
     const ImageViewId depth_buffer_id = render_targets.depth_buffer_id;
-
-    PrepareImageView(depth_buffer_id, DepthStencilWritable(is_clear),
-                     is_clear && IsFullClear(depth_buffer_id));
     for (const ImageViewId color_buffer_id : render_targets.color_buffer_ids) {
         NoteRenderTarget(color_buffer_id);
     }

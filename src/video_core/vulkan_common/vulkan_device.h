@@ -1106,10 +1106,13 @@ FN_MAX_LIMIT_LIST
         return extensions.synchronization2;
     }
 
-    /// Returns the minimum supported version of SPIR-V.
+    /// Returns the newest SPIR-V version supported by the device.
     u32 SupportedSpirvVersion() const {
         if (instance_version >= VK_API_VERSION_1_3) {
             return 0x00010600U;
+        }
+        if (instance_version >= VK_API_VERSION_1_2) {
+            return 0x00010500U;
         }
         if (extensions.spirv_1_4) {
             return 0x00010400U;
