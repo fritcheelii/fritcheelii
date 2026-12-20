@@ -381,8 +381,8 @@ jobs:
           export QMAKE="$QT_ROOT_DIR/bin/qmake"
           export EXTRA_QT_MODULES=waylandcompositor
           export EXTRA_PLATFORM_PLUGINS='libqwayland-egl.so;libqwayland-generic.so'
-          export LDAI_VERSION="v7.6-${GITHUB_SHA::7}"
-          export LDAI_OUTPUT="FritCheeLii-v7.6-Linux-x86_64.AppImage"
+          export LDAI_VERSION="v7.8-${GITHUB_SHA::7}"
+          export LDAI_OUTPUT="FritCheeLii-v7.8-Linux-x86_64.AppImage"
           export OUTPUT="$LDAI_OUTPUT"
           export ARCH="x86_64"
 
@@ -401,9 +401,9 @@ jobs:
 
           test -s "$LDAI_OUTPUT"
           mv "$LDAI_OUTPUT" linux-dist/
-          mv AppDir "FritCheeLii-v7.6"
-          ln -s usr/bin/FritCheeLii "FritCheeLii-v7.6/FritCheeLii"
-          tar -czf "linux-dist/FritCheeLii-v7.6-Linux-x86_64.tar.gz" "FritCheeLii-v7.6"
+          mv AppDir "FritCheeLii-v7.8"
+          ln -s usr/bin/FritCheeLii "FritCheeLii-v7.8/FritCheeLii"
+          tar -czf "linux-dist/FritCheeLii-v7.8-Linux-x86_64.tar.gz" "FritCheeLii-v7.8"
           ls -la linux-dist
 
       - name: Upload Linux binary
@@ -428,7 +428,7 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: FritCheeLii-windows-x86_64-pgo-${{ github.sha }}
-          path: "stage/FritCheeLii v7.6"
+          path: "stage/FritCheeLii v7.8"
 
       - name: Download Linux binaries
         uses: actions/download-artifact@v7
@@ -441,10 +441,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          test -f "stage/FritCheeLii v7.6/FritCheeLii v7.6.exe"
-          (cd stage && zip -qr "${GITHUB_WORKSPACE}/dist/FritCheeLii-v7.6-Windows-x64.zip" "FritCheeLii v7.6")
-          test -f "dist/FritCheeLii-v7.6-Linux-x86_64.AppImage"
-          test -f "dist/FritCheeLii-v7.6-Linux-x86_64.tar.gz"
+          test -f "stage/FritCheeLii v7.8/FritCheeLii v7.8.exe"
+          (cd stage && zip -qr "${GITHUB_WORKSPACE}/dist/FritCheeLii-v7.8-Windows-x64.zip" "FritCheeLii v7.8")
+          test -f "dist/FritCheeLii-v7.8-Linux-x86_64.AppImage"
+          test -f "dist/FritCheeLii-v7.8-Linux-x86_64.tar.gz"
           ls -la dist
 
       - name: Create release
@@ -462,6 +462,13 @@ jobs:
           fi
           cat > notes.md <<EOF
           > **Updating from an older version?** Keep or copy your existing \`user\` folder into the new FritCheeLii folder to preserve your saves, settings, and compiled shader cache (no need to rebuild shaders!).
+
+          ## What's New in v7.8
+          - **Clean v7.6 Stability Base:** Removes the experimental \`PWR: TURBO\` priority/power-plan switcher from \`v7.7\` so Windows/Vulkan scheduling stays rock-solid.
+          - **Lichii \`build-715\` Wave 4 Ports:**
+            - **ASTC Endpoint Partition Optimization (#1859):** Expands ASTC block endpoints once per partition instead of per texel/channel.
+            - **Kernel Main & Idle Thread Shutdown Fix (#2257):** Closes each core's \`main_thread\` and \`idle_thread\` cleanly before resetting schedulers at shutdown.
+            - **TextureCache Chunked Upload Layout Transition (#2321):** Transitions new image layouts before chunked uploads.
 
           ## What's New in v7.6
           - **Lichii \`build-650\` Wave 3 Ports (Switch 1 & Switch 2):**
