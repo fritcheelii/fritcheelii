@@ -1,4 +1,4 @@
-name: release-binaries
+﻿name: release-binaries
 
 on:
   workflow_dispatch:
@@ -48,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           retry() { local n; for n in 1 2 3 4; do "$@" && return 0; echo "::warning::attempt $n of '$*' failed; retrying" >&2; sleep $((n * 30)); done; return 1; }
-          tag="v7.9"
+          tag="v8.0"
           if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$tag" >/dev/null 2>&1; then
             retry gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/$tag" \
               -f "sha=$GITHUB_SHA" -F "force=true"
@@ -96,7 +96,7 @@ jobs:
             test -s "${{ matrix.profile }}"
           fi
 
-      # ── Windows setup ──────────────────────────────────────────────────────
+      # â”€â”€ Windows setup â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       - name: Set up MSVC
         if: startsWith(matrix.platform, 'windows')
         uses: ilammy/msvc-dev-cmd@v1
@@ -162,7 +162,7 @@ jobs:
         shell: pwsh
         run: glslangValidator --version
 
-      # ── Linux setup ────────────────────────────────────────────────────────
+      # â”€â”€ Linux setup â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       - name: Install Linux dependencies
         if: startsWith(matrix.platform, 'linux')
         shell: bash
@@ -191,7 +191,7 @@ jobs:
           modules: qtcharts qtimageformats
           cache: true
 
-      # ── Caches ─────────────────────────────────────────────────────────────
+      # â”€â”€ Caches â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       - name: Restore CPM downloads
         id: cpm-cache
         uses: actions/cache/restore@v5
@@ -224,7 +224,7 @@ jobs:
             objects-${{ matrix.platform }}-v2-${{ github.sha }}-
             objects-${{ matrix.platform }}-v2-
 
-      # ── Configure ──────────────────────────────────────────────────────────
+      # â”€â”€ Configure â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       - name: Configure Windows PGO
         if: startsWith(matrix.platform, 'windows')
         shell: bash
@@ -295,7 +295,7 @@ jobs:
           path: .cache/cpm
           key: ${{ steps.cpm-cache.outputs.cache-primary-key }}
 
-      # ── Build ──────────────────────────────────────────────────────────────
+      # â”€â”€ Build â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       - name: Build
         shell: bash
         run: |
@@ -325,18 +325,18 @@ jobs:
           path: .ccache
           key: ${{ steps.compiler-cache-linux.outputs.cache-primary-key }}
 
-      # ── Package & Upload ───────────────────────────────────────────────────
+      # â”€â”€ Package & Upload â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       - name: Package Windows binary
         if: startsWith(matrix.platform, 'windows')
         shell: pwsh
         run: |
           if (Test-Path "build/release/bin/cheezyemu.exe") {
-            Move-Item -Force "build/release/bin/cheezyemu.exe" "build/release/bin/FritCheeLii v7.9.exe"
+            Move-Item -Force "build/release/bin/cheezyemu.exe" "build/release/bin/FritCheeLii v8.0.exe"
           }
-          if (-not (Test-Path "build/release/bin/FritCheeLii v7.9.exe")) {
-            throw "build/release/bin/FritCheeLii v7.9.exe was not produced"
+          if (-not (Test-Path "build/release/bin/FritCheeLii v8.0.exe")) {
+            throw "build/release/bin/FritCheeLii v8.0.exe was not produced"
           }
-          windeployqt --release --no-translations "build/release/bin/FritCheeLii v7.9.exe"
+          windeployqt --release --no-translations "build/release/bin/FritCheeLii v8.0.exe"
 
       - name: Upload Windows binary
         if: startsWith(matrix.platform, 'windows')
@@ -381,8 +381,8 @@ jobs:
           export QMAKE="$QT_ROOT_DIR/bin/qmake"
           export EXTRA_QT_MODULES=waylandcompositor
           export EXTRA_PLATFORM_PLUGINS='libqwayland-egl.so;libqwayland-generic.so'
-          export LDAI_VERSION="v7.9-${GITHUB_SHA::7}"
-          export LDAI_OUTPUT="FritCheeLii-v7.9-Linux-x86_64.AppImage"
+          export LDAI_VERSION="v8.0-${GITHUB_SHA::7}"
+          export LDAI_OUTPUT="FritCheeLii-v8.0-Linux-x86_64.AppImage"
           export OUTPUT="$LDAI_OUTPUT"
           export ARCH="x86_64"
 
@@ -401,9 +401,9 @@ jobs:
 
           test -s "$LDAI_OUTPUT"
           mv "$LDAI_OUTPUT" linux-dist/
-          mv AppDir "FritCheeLii-v7.9"
-          ln -s usr/bin/FritCheeLii "FritCheeLii-v7.9/FritCheeLii"
-          tar -czf "linux-dist/FritCheeLii-v7.9-Linux-x86_64.tar.gz" "FritCheeLii-v7.9"
+          mv AppDir "FritCheeLii-v8.0"
+          ln -s usr/bin/FritCheeLii "FritCheeLii-v8.0/FritCheeLii"
+          tar -czf "linux-dist/FritCheeLii-v8.0-Linux-x86_64.tar.gz" "FritCheeLii-v8.0"
           ls -la linux-dist
 
       - name: Upload Linux binary
@@ -428,7 +428,7 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: FritCheeLii-windows-x86_64-pgo-${{ github.sha }}
-          path: "stage/FritCheeLii v7.9"
+          path: "stage/FritCheeLii v8.0"
 
       - name: Download Linux binaries
         uses: actions/download-artifact@v7
@@ -441,10 +441,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          test -f "stage/FritCheeLii v7.9/FritCheeLii v7.9.exe"
-          (cd stage && zip -qr "${GITHUB_WORKSPACE}/dist/FritCheeLii-v7.9-Windows-x64.zip" "FritCheeLii v7.9")
-          test -f "dist/FritCheeLii-v7.9-Linux-x86_64.AppImage"
-          test -f "dist/FritCheeLii-v7.9-Linux-x86_64.tar.gz"
+          test -f "stage/FritCheeLii v8.0/FritCheeLii v8.0.exe"
+          (cd stage && zip -qr "${GITHUB_WORKSPACE}/dist/FritCheeLii-v8.0-Windows-x64.zip" "FritCheeLii v8.0")
+          test -f "dist/FritCheeLii-v8.0-Linux-x86_64.AppImage"
+          test -f "dist/FritCheeLii-v8.0-Linux-x86_64.tar.gz"
           ls -la dist
 
       - name: Create release
@@ -454,7 +454,7 @@ jobs:
         run: |
           set -euo pipefail
           retry() { local n; for n in 1 2 3 4; do "$@" && return 0; echo "::warning::attempt $n of '$*' failed; retrying" >&2; sleep $((n * 30)); done; return 1; }
-          tag="v7.9"
+          tag="v8.0"
           tag_sha=$(retry gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq '.object.sha')
           if [ "$tag_sha" != "$GITHUB_SHA" ]; then
             echo "Release tag ${tag} points to $tag_sha instead of $GITHUB_SHA"
@@ -463,7 +463,7 @@ jobs:
           cat > notes.md <<EOF
           > **Updating from an older version?** Keep or copy your existing \`user\` folder into the new FritCheeLii folder to preserve your saves, settings, and compiled shader cache (no need to rebuild shaders!).
 
-          ## What's New in v7.9
+          ## What's New in v8.0
           - **NXEmu GPU / Vulkan / TextureCache Optimizations (Switch 1 & Switch 2):**
             - **Reduce GPU Sync Overhead (#926):** Stops harvesting CPU writes redundantly on \`invalidate_texture_data_cache\`, avoiding unnecessary page re-protections and CPU write faults.
             - **Vulkan SPIR-V 1.5 Selection (#927):** Properly selects SPIR-V 1.5 on Vulkan 1.2 devices instead of falling back to 1.4/1.3, preventing shader performance regressions on modern drivers.
@@ -533,7 +533,7 @@ jobs:
           - **Unified \`Upscaling Method\` + \`3D Render Scale\` UI, Lichii \`build-410\` Optical Flow 5-Level Frame Gen & NVIDIA DLSS-G:** Built-in Frame Gen without external apps, \`EXP115\` promoted to \`Extra+\` (13 switches ON), expanded real-gameplay cache (\`12,760\` gfx + \`1,520\` compute), slimmer \`PerformanceOverlay\` with live PDH Turbo Clock, fixed Ocarina \`Y\` guide sprite, and Windows 11 \`F11\` fullscreen fix
 
           ## Highlights from v6.0
-          - **Promoted Proven A/B Winners to \`Extra+\` (ON by default):** \`Fast ASTC GPU Decoder\`, \`Exact Byte Readback — Culling Anti-Stall\`, \`Shader Precache Crash-Skip Journal\`, \`Shadow Size Steps\`, \`JIT Block Warm-Up\`, \`Host Zstd\`, \`Texture Tidy-Up 1s\`, \`4 GB VRAM Smart Texture GC\`, \`4K Texture Mip Cap\`, and Hybrid RTSS-style Pacer
+          - **Promoted Proven A/B Winners to \`Extra+\` (ON by default):** \`Fast ASTC GPU Decoder\`, \`Exact Byte Readback â€” Culling Anti-Stall\`, \`Shader Precache Crash-Skip Journal\`, \`Shadow Size Steps\`, \`JIT Block Warm-Up\`, \`Host Zstd\`, \`Texture Tidy-Up 1s\`, \`4 GB VRAM Smart Texture GC\`, \`4K Texture Mip Cap\`, and Hybrid RTSS-style Pacer
 
           ## Credits
           Built on GPL open-source code with advancements from **Fritchii v6.1 (Frizti & Bakemono)**, **CheezyEmu**, **Lichii (build-453)**, **Longshot (MagicBeanDev)**, **NX2Saria (Larbaco)**, **Triforce**, **Eglantine**, **Eden / Yuzu**, and **Dark (Dynamic FPS)**.
