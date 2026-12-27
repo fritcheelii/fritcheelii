@@ -1967,8 +1967,19 @@ std::optional<VideoCore::RasterizerDownloadArea> TextureCache<P>::GetFlushArea(D
             area->end_address = cpu_addr + size;
             area->preemtive = true;
         }
-        area->start_address = (std::min)(area->start_address, image.cpu_addr);
-        area->end_address = (std::max)(area->end_address, image.cpu_addr_end);
+        if (False(image.flags & ImageFlagBits::Sparse)) {
+            area->start_address = (std::min)(area->start_address, image.cpu_addr);
+            area->end_address = (std::max)(area->end_address, image.cpu_addr_end);
+        } else if (const auto it = sparse_views.find(image_id); it != sparse_views.end()) {
+            // Unrelated memory can separate the parts of the image: only cover the requested ones
+            for (const auto map_id : it->second) {
+                const auto& map = slot_map_views[map_id];
+                if (map.Overlaps(cpu_addr, size)) {
+                    area->start_address = (std::min)(area->start_address, map.cpu_addr);
+                    area->end_address = (std::max)(area->end_address, map.cpu_addr + map.size);
+                }
+            }
+        }
         for (auto image_view_id : image.image_view_ids) {
             auto& image_view = slot_image_views[image_view_id];
             image_view.flags |= ImageViewFlagBits::PreemtiveDownload;
@@ -3667,6 +3678,8 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             join_ignore_textures.insert(overlap_id);
             return;
         }
+        // Found through its memory: region_check_gpu must not delete it, whatever is decided here
+        join_overlaps_found.insert(overlap_id);
         const bool overlap_is_linear = overlap.info.type == ImageType::Linear;
         if (this_is_linear != overlap_is_linear) {
             return;
@@ -3678,7 +3691,6 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             }
             return;
         }
-        join_overlaps_found.insert(overlap_id);
         constexpr bool strict_size = true;
         const std::optional<OverlapResult> solution = ResolveOverlap(
             new_info, gpu_addr, cpu_addr, overlap, strict_size, broken_views, native_bgr);
@@ -3794,8 +3806,11 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         ++images_created;
     }
 
+    // Buffers of the game mapped side by side are not next to each other in device memory: without
+    // the flag, the image would be registered and tracked over memory that is not its own.
+    // An image without any memory keeps its made-up address: it has no part to track.
     if (!gpu_memory->IsContinuousRange(new_image.gpu_addr, new_image.guest_size_bytes) &&
-        new_info.is_sparse) {
+        gpu_memory->GpuToCpuAddress(new_image.gpu_addr, new_image.guest_size_bytes)) {
         new_image.flags |= ImageFlagBits::Sparse;
     }
 
