@@ -143,6 +143,13 @@ private:
         TasAnalog r_axis{};
     };
 
+    struct StageEvent {
+        size_t tick{};
+        TASCommand cmd{};
+    };
+
+    static constexpr size_t MAX_TAS_STAGES = 2;
+
     /// Loads TAS files from all players
     void LoadTasFiles();
 
@@ -209,5 +216,16 @@ private:
     std::chrono::steady_clock::time_point playback_start_time{};
     bool playback_clock_started{false};
     std::atomic<bool> playback_finished_flag{false};
+
+    // TAS v2 stage-synchronized state (0 = Intro/Menu/Save, 1 = Gameplay 3D)
+    bool is_v2_script{false};
+    std::array<std::vector<StageEvent>, MAX_TAS_STAGES> stage_events{};
+    std::array<size_t, MAX_TAS_STAGES> stage_end_tick{};
+    size_t active_stage{0};
+    size_t last_logged_stage{0};
+    std::array<std::vector<StageEvent>, MAX_TAS_STAGES> record_stage_events{};
+    std::array<size_t, MAX_TAS_STAGES> record_stage_end_tick{};
+    TASCommand last_recorded_input{};
+    bool has_last_recorded_input{false};
 };
 } // namespace InputCommon::TasInput

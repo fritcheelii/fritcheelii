@@ -51,6 +51,7 @@
 #include "common/logging.h"
 #include "common/scm_rev.h"
 #include "common/settings.h"
+#include "common/tas_stage.h"
 #include "common/settings_input.h"
 #include "core/core.h"
 #include "core/cpu_manager.h"
@@ -161,6 +162,9 @@ GRenderWindow::~GRenderWindow() {
 
 void GRenderWindow::OnFrameDisplayed() {
     auto* tas = input_subsystem->GetTas();
+    if (!first_frame) {
+        Common::TasStage::Reset();
+    }
     if (!first_frame && Settings::values.tas_enable.GetValue()) {
         static const bool tas_autostart = [] {
             const char* env = std::getenv("FRITCHEELII_TAS_AUTOSTART");

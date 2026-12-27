@@ -40,6 +40,7 @@
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/tas_stage.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/gpu_wait_stats.h"
@@ -5035,6 +5036,7 @@ void RasterizerVulkan::TickFrame() {
     }
     ComputePipeline::TickUpscalerTrace();
     VideoCommon::ShaderWarm::NoteFrameDraws(draw_counter);
+    Common::TasStage::NoteFrameDraws(draw_counter);
     draw_counter = 0;
     pending_native_work = false;
     pipeline_cache.TickFrame();
