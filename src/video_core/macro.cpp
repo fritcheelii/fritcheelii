@@ -316,8 +316,15 @@ void HLE_C713C83D8F63CCF3::Execute(Core::System& system, Engines::Maxwell3D& max
     const_buffer.offset = offset;
 }
 void HLE_D7333D26E0A93EDE::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    if (parameters.size() < 1) {
+        LOG_ERROR(HW_GPU, "HLE_D7333D26E0A93EDE called with {} parameters", parameters.size());
+        return;
+    }
     maxwell3d.RefreshParameters();
     const size_t index = parameters[0];
+    if (47 + index >= maxwell3d.regs.shadow_scratch.size()) {
+        return;
+    }
     const u32 address = maxwell3d.regs.shadow_scratch[42 + index];
     const u32 size = maxwell3d.regs.shadow_scratch[47 + index];
     auto& const_buffer = maxwell3d.regs.const_buffer;
@@ -326,14 +333,25 @@ void HLE_D7333D26E0A93EDE::Execute(Core::System& system, Engines::Maxwell3D& max
     const_buffer.address_low = address << 8;
 }
 void HLE_BindShader::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    if (parameters.size() < 5) {
+        LOG_ERROR(HW_GPU, "HLE_BindShader called with {} parameters", parameters.size());
+        return;
+    }
     maxwell3d.RefreshParameters();
     auto& regs = maxwell3d.regs;
     const u32 index = parameters[0];
+    if (index >= regs.pipelines.size() || 34 + size_t{index} >= regs.shadow_scratch.size()) {
+        return;
+    }
+    const size_t bind_group_id = parameters[3] & 0x7F;
+    if (bind_group_id >= std::size(regs.bind_groups)) {
+        return;
+    }
     if ((parameters[1] - regs.shadow_scratch[28 + index]) == 0) {
         return;
     }
 
-    regs.pipelines[index & 0xF].offset = parameters[2];
+    regs.pipelines[index].offset = parameters[2];
     maxwell3d.dirty.flags[VideoCommon::Dirty::Shaders] = true;
     regs.shadow_scratch[28 + index] = parameters[1];
     regs.shadow_scratch[34 + index] = parameters[2];
@@ -344,12 +362,15 @@ void HLE_BindShader::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d
     const_buffer.address_high = (address >> 24) & 0xFF;
     const_buffer.address_low = address << 8;
 
-    const size_t bind_group_id = parameters[3] & 0x7F;
     auto& bind_group = regs.bind_groups[bind_group_id];
     bind_group.raw_config = 0x11;
     maxwell3d.ProcessCBBind(bind_group_id);
 }
 void HLE_SetRasterBoundingBox::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    if (parameters.size() < 1) {
+        LOG_ERROR(HW_GPU, "HLE_SetRasterBoundingBox called with {} parameters", parameters.size());
+        return;
+    }
     maxwell3d.RefreshParameters();
     const u32 raster_mode = parameters[0];
     auto& regs = maxwell3d.regs;
@@ -359,6 +380,10 @@ void HLE_SetRasterBoundingBox::Execute(Core::System& system, Engines::Maxwell3D&
     regs.raster_bounding_box.pad.Assign(scratch_data & raster_enabled);
 }
 void HLE_ClearConstBuffer::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    if (parameters.size() < 3) {
+        LOG_ERROR(HW_GPU, "HLE_ClearConstBuffer called with {} parameters", parameters.size());
+        return;
+    }
     static constexpr std::array<u32, 0x7000> zeroes{}; //must be bigger than either 7000 or 5F00
     maxwell3d.RefreshParameters();
     auto& regs = maxwell3d.regs;
@@ -369,6 +394,10 @@ void HLE_ClearConstBuffer::Execute(Core::System& system, Engines::Maxwell3D& max
     maxwell3d.ProcessCBMultiData(zeroes.data(), parameters[2] * 4);
 }
 void HLE_ClearMemory::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    if (parameters.size() < 3) {
+        LOG_ERROR(HW_GPU, "HLE_ClearMemory called with {} parameters", parameters.size());
+        return;
+    }
     maxwell3d.RefreshParameters();
     const u32 needed_memory = parameters[2] / sizeof(u32);
     if (needed_memory > zero_memory.size()) {
@@ -383,6 +412,10 @@ void HLE_ClearMemory::Execute(Core::System& system, Engines::Maxwell3D& maxwell3
     maxwell3d.CallMultiMethod(system, size_t(MAXWELL3D_REG_INDEX(inline_data)), zero_memory.data(), needed_memory, needed_memory);
 }
 void HLE_TransformFeedbackSetup::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    if (parameters.size() < 2) {
+        LOG_ERROR(HW_GPU, "HLE_TransformFeedbackSetup called with {} parameters", parameters.size());
+        return;
+    }
     maxwell3d.RefreshParameters();
     auto& regs = maxwell3d.regs;
     regs.transform_feedback_enabled = 1;
@@ -430,6 +463,9 @@ void HLE_TransformFeedbackSetup::Execute(Core::System& system, Engines::Maxwell3
 void MacroInterpreterImpl::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> params, u32 method) {
     Reset();
 
+    if (params.empty()) {
+        return;
+    }
     registers[1] = params[0];
     parameters.resize(params.size());
     std::memcpy(parameters.data(), params.data(), params.size() * sizeof(u32));
@@ -461,6 +497,10 @@ void MacroInterpreterImpl::Reset() {
 /// the interpreter should keep running.
 /// @param is_delay_slot Whether the current step is being executed due to a delay slot in a previous instruction.
 bool MacroInterpreterImpl::Step(Core::System& system, Engines::Maxwell3D& maxwell3d, bool is_delay_slot) {
+    if ((pc % sizeof(u32)) != 0 || pc / sizeof(u32) >= code.size()) {
+        LOG_ERROR(HW_GPU, "Macro program counter {:#x} is outside the macro code", pc);
+        return false;
+    }
     u32 base_address = pc;
 
     Macro::Opcode opcode = GetOpcode();
@@ -683,7 +723,11 @@ u32 MacroInterpreterImpl::Read(Engines::Maxwell3D& maxwell3d, u32 method) const 
 
 /// Returns the next parameter in the parameter queue.
 u32 MacroInterpreterImpl::FetchParameter() {
-    ASSERT(next_parameter_index < parameters.size());
+    if (next_parameter_index >= parameters.size()) {
+        LOG_ERROR(HW_GPU, "Macro fetched parameter {} of {}", next_parameter_index,
+                  parameters.size());
+        return 0;
+    }
     return parameters[next_parameter_index++];
 }
 

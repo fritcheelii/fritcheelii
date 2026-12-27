@@ -94,8 +94,8 @@ void RefreshXfbState(VideoCommon::TransformFeedbackState& state, const Maxwell& 
     std::ranges::transform(regs.transform_feedback.controls, state.layouts.begin(),
                            [](const auto& layout) {
                                return VideoCommon::TransformFeedbackState::Layout{
-                                   .stream = layout.stream,
-                                   .varying_count = layout.varying_count,
+                                   .stream = layout.stream.Value(),
+                                   .varying_count = layout.varying_count.Value(),
                                    .stride = layout.stride,
                                };
                            });

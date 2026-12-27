@@ -80,7 +80,25 @@ void SyncpointManager::WaitHost(u32 syncpoint_id, u32 expected_value) {
     Wait(syncpoints_host[syncpoint_id], wait_host_cv, expected_value);
 }
 
-void SyncpointManager::Increment(std::atomic<u32>& syncpoint, std::condition_variable& wait_cv,
+bool SyncpointManager::WaitHost(u32 syncpoint_id, u32 expected_value, const std::stop_token& stop) {
+    if (syncpoint_id >= NUM_MAX_SYNCPOINTS) {
+        return false;
+    }
+    const auto pred = [&]() {
+        return syncpoints_host[syncpoint_id].load(std::memory_order_acquire) >= expected_value;
+    };
+    if (pred()) {
+        return true;
+    }
+    if (stop.stop_requested()) {
+        return false;
+    }
+
+    std::unique_lock lk(guard);
+    return wait_host_cv.wait(lk, stop, pred);
+}
+
+void SyncpointManager::Increment(std::atomic<u32>& syncpoint, std::condition_variable_any& wait_cv,
                                  std::list<RegisteredAction>& action_storage) {
     auto new_value{syncpoint.fetch_add(1, std::memory_order_acq_rel) + 1};
 
@@ -96,7 +114,7 @@ void SyncpointManager::Increment(std::atomic<u32>& syncpoint, std::condition_var
     wait_cv.notify_all();
 }
 
-void SyncpointManager::Wait(std::atomic<u32>& syncpoint, std::condition_variable& wait_cv,
+void SyncpointManager::Wait(std::atomic<u32>& syncpoint, std::condition_variable_any& wait_cv,
                             u32 expected_value) {
     const auto pred = [&]() { return syncpoint.load(std::memory_order_acquire) >= expected_value; };
     if (pred()) {

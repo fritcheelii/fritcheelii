@@ -174,6 +174,7 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
     std::mutex flush_guard;
     std::deque<u64> flushes_pending;
     std::vector<QueryCacheBase<Traits>::QueryLocation> pending_unregister;
+    bool warned_unmapped_write{};
 };
 
 template <typename Traits>
@@ -733,6 +734,14 @@ bool QueryCacheBase<Traits>::SemiFlushQueryDirty(QueryCacheBase<Traits>::QueryLo
         FinishReads(query_base->guest_address,
                     True(query_base->flags & QueryFlagBits::HasTimestamp) ? 8 : 4);
         auto* ptr = impl->device_memory.template GetPointer<u8>(query_base->guest_address);
+        if (ptr == nullptr) {
+            if (!impl->warned_unmapped_write) {
+                impl->warned_unmapped_write = true;
+                LOG_WARNING(HW_GPU, "Skipping query write to unmapped device address {:#x}",
+                            query_base->guest_address);
+            }
+            return false;
+        }
         if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
             std::memcpy(ptr, &query_base->value, sizeof(query_base->value));
         } else {

@@ -9,6 +9,7 @@
 #include <functional>
 #include <list>
 #include <mutex>
+#include <stop_token>
 
 #include "common/common_types.h"
 
@@ -61,6 +62,8 @@ public:
 
     void WaitHost(u32 syncpoint_id, u32 expected_value);
 
+    bool WaitHost(u32 syncpoint_id, u32 expected_value, const std::stop_token& stop);
+
     bool IsReadyGuest(u32 syncpoint_id, u32 expected_value) const {
         return syncpoints_guest[syncpoint_id].load(std::memory_order_acquire) >= expected_value;
     }
@@ -70,7 +73,7 @@ public:
     }
 
 private:
-    void Increment(std::atomic<u32>& syncpoint, std::condition_variable& wait_cv,
+    void Increment(std::atomic<u32>& syncpoint, std::condition_variable_any& wait_cv,
                    std::list<RegisteredAction>& action_storage);
 
     ActionHandle RegisterAction(std::atomic<u32>& syncpoint,
@@ -79,7 +82,8 @@ private:
 
     void DeregisterAction(std::list<RegisteredAction>& action_storage, const ActionHandle& handle);
 
-    void Wait(std::atomic<u32>& syncpoint, std::condition_variable& wait_cv, u32 expected_value);
+    void Wait(std::atomic<u32>& syncpoint, std::condition_variable_any& wait_cv,
+              u32 expected_value);
 
     std::array<std::atomic<u32>, NUM_MAX_SYNCPOINTS> syncpoints_guest{};
     std::array<std::atomic<u32>, NUM_MAX_SYNCPOINTS> syncpoints_host{};
@@ -89,8 +93,8 @@ private:
 
     std::mutex guard;
     u64 last_action_id{};
-    std::condition_variable wait_guest_cv;
-    std::condition_variable wait_host_cv;
+    std::condition_variable_any wait_guest_cv;
+    std::condition_variable_any wait_host_cv;
 };
 
 } // namespace Host1x

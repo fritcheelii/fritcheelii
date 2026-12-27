@@ -194,6 +194,11 @@ public:
         return gpu_addr < address_space_size;
     }
 
+    /// True when `size` bytes starting at `gpu_addr` lie inside the GPU address space.
+    bool IsRangeWithinGPUAddressSpace(GPUVAddr gpu_addr, std::size_t size) const {
+        return IsWithinGPUAddressRange(gpu_addr) && size <= address_space_size - gpu_addr;
+    }
+
     PTEKind GetPageKind(GPUVAddr gpu_addr) const;
 
     size_t GetMemoryLayoutSize(GPUVAddr gpu_addr,

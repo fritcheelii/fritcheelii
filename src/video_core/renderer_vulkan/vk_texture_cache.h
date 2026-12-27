@@ -174,7 +174,9 @@ public:
 
     void ReinterpretImage(Image& dst, Image& src, std::span<const VideoCommon::ImageCopy> copies);
 
-    [[nodiscard]] ByteAddressedShadow CreateByteAddressedShadow(const ImageView& view);
+    /// Nothing when the device has no memory for the R32 image.
+    [[nodiscard]] std::optional<ByteAddressedShadow> CreateByteAddressedShadow(
+        const ImageView& view);
 
     void RetireByteAddressedShadow(const ByteAddressedShadow& shadow);
 

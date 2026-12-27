@@ -200,6 +200,7 @@ private:
 
     Common::ScratchBuffer<u8> frame_scratch;
     Vp9FrameContainer next_frame{};
+    bool next_frame_occupied{};
     std::array<Vp9EntropyProbs, 4> frame_ctxs{};
     bool swap_ref_indices{};
 
