@@ -4,6 +4,8 @@
 #pragma once
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -117,6 +119,12 @@ public:
      */
     void SaveRecording(bool overwrite_file);
 
+    [[nodiscard]] bool ConsumePlaybackFinished();
+
+    [[nodiscard]] size_t GetScriptLength() const {
+        return script_length;
+    }
+
     /**
      * Returns the current status values of TAS playback/recording
      * @returns A Tuple of
@@ -196,5 +204,10 @@ private:
     std::vector<TASCommand> record_commands{};
     size_t current_command{0};
     TASCommand last_input{}; // only used for recording
+    std::chrono::steady_clock::time_point record_start_time{};
+    bool record_clock_started{false};
+    std::chrono::steady_clock::time_point playback_start_time{};
+    bool playback_clock_started{false};
+    std::atomic<bool> playback_finished_flag{false};
 };
 } // namespace InputCommon::TasInput

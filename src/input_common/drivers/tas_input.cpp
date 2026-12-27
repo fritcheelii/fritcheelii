@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <sstream>
 #include <fmt/ranges.h>
@@ -16,6 +18,14 @@
 #include "input_common/drivers/tas_input.h"
 
 namespace InputCommon::TasInput {
+
+static bool IsRealtimeTasEnabled() {
+    static const bool enabled = [] {
+        const char* env = std::getenv("FRITCHEELII_TAS_REALTIME");
+        return env == nullptr || env[0] != '0';
+    }();
+    return enabled;
+}
 
 enum class Tas::TasAxis : u8 {
     StickX,
@@ -189,10 +199,28 @@ void Tas::UpdateThread() {
     }
 
     if (is_recording) {
-        record_commands.push_back(last_input);
+        if (!IsRealtimeTasEnabled()) {
+            record_commands.push_back(last_input);
+        } else {
+            const auto now = std::chrono::steady_clock::now();
+            if (!record_clock_started) {
+                record_start_time = now;
+                record_clock_started = true;
+            }
+            const auto elapsed_us =
+                std::chrono::duration_cast<std::chrono::microseconds>(now - record_start_time)
+                    .count();
+            const size_t target_ticks =
+                elapsed_us > 0 ? static_cast<size_t>((elapsed_us * 60) / 1'000'000) + 1 : 1;
+            const size_t clamped_target = (std::min)(target_ticks, record_commands.size() + 600);
+            while (record_commands.size() < clamped_target) {
+                record_commands.push_back(last_input);
+            }
+        }
     }
     if (needs_reset) {
         current_command = 0;
+        playback_clock_started = false;
         needs_reset = false;
         LoadTasFiles();
         LOG_DEBUG(Input, "tas_reset done");
@@ -202,9 +230,26 @@ void Tas::UpdateThread() {
         ClearInput();
         return;
     }
-    if (current_command < script_length) {
-        LOG_DEBUG(Input, "Playing TAS {}/{}", current_command, script_length);
-        const size_t frame = current_command++;
+    size_t frame = 0;
+    if (!IsRealtimeTasEnabled()) {
+        frame = current_command++;
+    } else {
+        const auto now = std::chrono::steady_clock::now();
+        if (!playback_clock_started) {
+            playback_start_time = now;
+            playback_clock_started = true;
+            current_command = 0;
+        } else {
+            const auto elapsed_us =
+                std::chrono::duration_cast<std::chrono::microseconds>(now - playback_start_time)
+                    .count();
+            current_command =
+                elapsed_us > 0 ? static_cast<size_t>((elapsed_us * 60) / 1'000'000) : 0;
+        }
+        frame = current_command;
+    }
+    if (frame < script_length) {
+        LOG_DEBUG(Input, "Playing TAS {}/{}", frame, script_length);
         for (size_t player_index = 0; player_index < commands.size(); player_index++) {
             TASCommand command{};
             if (frame < commands[player_index].size()) {
@@ -227,7 +272,13 @@ void Tas::UpdateThread() {
             SetTasAxis(identifier, TasAxis::SubstickY, command.r_axis.y);
         }
     } else {
+        LOG_INFO(Input, "TAS playback finished ({} ticks, realtime={})", script_length,
+                 IsRealtimeTasEnabled());
         is_running = Settings::values.tas_loop.GetValue();
+        playback_clock_started = false;
+        if (!is_running) {
+            playback_finished_flag.store(true, std::memory_order_release);
+        }
         LoadTasFiles();
         current_command = 0;
         ClearInput();
@@ -306,12 +357,15 @@ void Tas::StartStop() {
     if (is_running) {
         Stop();
     } else {
+        playback_clock_started = false;
+        playback_finished_flag.store(false, std::memory_order_release);
         is_running = true;
     }
 }
 
 void Tas::Stop() {
     is_running = false;
+    playback_clock_started = false;
 }
 
 void Tas::Reset() {
@@ -325,8 +379,16 @@ bool Tas::Record() {
     if (!Settings::values.tas_enable) {
         return true;
     }
+    if (!is_recording) {
+        record_commands.clear();
+        record_clock_started = false;
+    }
     is_recording = !is_recording;
     return is_recording;
+}
+
+bool Tas::ConsumePlaybackFinished() {
+    return playback_finished_flag.exchange(false, std::memory_order_acq_rel);
 }
 
 void Tas::SaveRecording(bool overwrite_file) {

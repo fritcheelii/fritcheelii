@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -47,6 +48,7 @@
 #include <QOpenGLContext>
 #endif
 
+#include "common/logging.h"
 #include "common/scm_rev.h"
 #include "common/settings.h"
 #include "common/settings_input.h"
@@ -158,9 +160,29 @@ GRenderWindow::~GRenderWindow() {
 }
 
 void GRenderWindow::OnFrameDisplayed() {
-    input_subsystem->GetTas()->UpdateThread();
-    const InputCommon::TasInput::TasState new_tas_state =
-        std::get<0>(input_subsystem->GetTas()->GetStatus());
+    auto* tas = input_subsystem->GetTas();
+    if (!first_frame && Settings::values.tas_enable.GetValue()) {
+        static const bool tas_autostart = [] {
+            const char* env = std::getenv("FRITCHEELII_TAS_AUTOSTART");
+            return env != nullptr && env[0] == '1';
+        }();
+        static const bool tas_autorecord = [] {
+            const char* env = std::getenv("FRITCHEELII_TAS_AUTORECORD");
+            return env != nullptr && env[0] == '1';
+        }();
+        const auto cur_state = std::get<0>(tas->GetStatus());
+        if (tas_autostart && tas->GetScriptLength() > 0 &&
+            cur_state == InputCommon::TasInput::TasState::Stopped) {
+            LOG_INFO(Input, "FRITCHEELII_TAS_AUTOSTART: starting TAS playback on first frame");
+            tas->StartStop();
+        } else if (tas_autorecord && cur_state == InputCommon::TasInput::TasState::Stopped) {
+            LOG_INFO(Input, "FRITCHEELII_TAS_AUTORECORD: starting TAS recording on first frame");
+            tas->Record();
+        }
+    }
+
+    tas->UpdateThread();
+    const InputCommon::TasInput::TasState new_tas_state = std::get<0>(tas->GetStatus());
 
     if (!first_frame) {
         last_tas_state = new_tas_state;
@@ -171,6 +193,15 @@ void GRenderWindow::OnFrameDisplayed() {
     if (new_tas_state != last_tas_state) {
         last_tas_state = new_tas_state;
         emit TasPlaybackStateChanged();
+    }
+
+    static const bool tas_autoexit = [] {
+        const char* env = std::getenv("FRITCHEELII_TAS_AUTOEXIT");
+        return env != nullptr && env[0] == '1';
+    }();
+    if (tas_autoexit && tas->ConsumePlaybackFinished()) {
+        LOG_INFO(Input, "FRITCHEELII_TAS_AUTOEXIT: TAS playback finished, exiting cleanly");
+        Exit();
     }
 }
 
