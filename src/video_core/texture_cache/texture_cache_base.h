@@ -602,6 +602,9 @@ private:
     /// Delete image from the cache
     void DeleteImage(ImageId image, bool immediate_delete = false);
 
+    /// Drops the oldest idle texture buffer views, down to buffer_view_limit.
+    void SweepBufferViews();
+
     /// Remove image views references from the cache
     void RemoveImageViewReferences(std::span<const ImageViewId> removed_views);
 
@@ -825,9 +828,17 @@ private:
     u64 frame_tick = 0;
     u64 scale_epoch = 0;
 
+    /// The views CreateImageView made for texture buffers, oldest first. They have no image to go
+    /// with, so SweepBufferViews drops those above the limit, BUFFER_VIEW_BATCH or more at a time.
+    static constexpr size_t BUFFER_VIEW_BATCH = 1024;
+    static constexpr u64 BUFFER_VIEW_IDLE_FRAMES = 32;
+    std::deque<ImageViewId> buffer_views;
+    size_t buffer_view_limit = 16384;
+
+    std::vector<std::unique_ptr<AsyncDecodeContext>> async_decodes;
+    // After async_decodes, whose buffers it writes: destroyed first, which waits for the running job.
     Common::ThreadWorker texture_decode_worker{1, "TextureDecoder", {},
                                                Common::ThreadPlacement::Efficiency};
-    std::vector<std::unique_ptr<AsyncDecodeContext>> async_decodes;
     /// Guest memory images were uploaded from since the last cold hint (device address, size).
     std::vector<std::pair<DAddr, u64>> uploaded_ranges;
 

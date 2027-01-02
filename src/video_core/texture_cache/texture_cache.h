@@ -1085,6 +1085,12 @@ void TextureCache<P>::TickFrame() {
     sentenced_image_bytes[sentenced_image_index] = 0;
     sentenced_framebuffers.Tick();
     sentenced_image_view.Tick();
+    // A draw holds the lock while it uses its views. One that waits for a fence can present, and
+    // end the frame, inside it: the next frame sweeps.
+    if (buffer_views.size() >= buffer_view_limit + BUFFER_VIEW_BATCH &&
+        !mutex.HeldTwiceByCurrentThread()) {
+        SweepBufferViews();
+    }
     TickAsyncDecode();
     TickAsyncUnswizzle();
     if (frame_tick % 600 == 0 && !uploaded_ranges.empty()) {
@@ -1279,6 +1285,9 @@ bool TextureCache<P>::ResolveMemoizedTextures(SampledTextureMemo& memo,
         const SampledTextureMemo::Entry& entry = memo.entries[i];
         views[i] = ImageViewInOut{.index = entry.view_index, .blacklist = false, .id = entry.view};
         samplers[i] = entry.sampler;
+        if (ImageViewBase& view = slot_image_views[entry.view]; view.IsBuffer()) {
+            view.last_used_frame = frame_tick;
+        }
         PrepareImageView(entry.view, false, false);
     }
     if (has_deleted_images) {
@@ -1822,6 +1831,11 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
                                                                       descriptor);
                 }
             }
+            if (pair->second != NULL_IMAGE_VIEW_ID) {
+                if (ImageViewBase& view = slot_image_views[pair->second]; view.IsBuffer()) {
+                    view.last_used_frame = frame_tick;
+                }
+            }
             PrepareImageView(pair->second, false, false);
             table.bound_ids[index] = pair->second;
             return pair->second;
@@ -1830,8 +1844,12 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
         return NULL_IMAGE_VIEW_ID;
     }
     const auto id = table.bound_ids[index];
-    if (id != NULL_IMAGE_VIEW_ID)
+    if (id != NULL_IMAGE_VIEW_ID) {
+        if (ImageViewBase& view = slot_image_views[id]; view.IsBuffer()) {
+            view.last_used_frame = frame_tick;
+        }
         PrepareImageView(id, false, false);
+    }
     return id;
 }
 
@@ -3216,7 +3234,10 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config) {
     const ImageInfo info(config);
     if (info.type == ImageType::Buffer) {
         const ImageViewInfo view_info(config, 0);
-        return slot_image_views.insert(runtime, info, view_info, config.Address());
+        const ImageViewId view_id =
+            slot_image_views.insert(runtime, info, view_info, config.Address());
+        buffer_views.push_back(view_id);
+        return view_id;
     }
     const u32 layer_offset = config.BaseLayer() * info.layer_stride;
     const GPUVAddr image_gpu_addr = config.Address() - layer_offset;
@@ -4805,6 +4826,38 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
         channel_info.compute_image_table.Invalidate();
     }
     has_deleted_images = true;
+}
+
+template <class P>
+void TextureCache<P>::SweepBufferViews() {
+    std::vector<ImageViewId> idle;
+    for (size_t left = buffer_views.size();
+         left != 0 && buffer_views.size() > buffer_view_limit; --left) {
+        const ImageViewId id = buffer_views.front();
+        buffer_views.pop_front();
+        if (frame_tick - slot_image_views[id].last_used_frame < BUFFER_VIEW_IDLE_FRAMES) {
+            buffer_views.push_back(id);
+        } else {
+            idle.push_back(id);
+        }
+    }
+    if (buffer_views.size() > buffer_view_limit) {
+        // The game uses more than that at once: looking through them every frame finds nothing.
+        buffer_view_limit = buffer_views.size() * 2;
+    }
+    if (idle.empty()) {
+        return;
+    }
+    RemoveImageViewReferences(idle);
+    for (const size_t channel : active_channel_ids) {
+        channel_storage[channel].graphics_image_table.Invalidate();
+        channel_storage[channel].compute_image_table.Invalidate();
+    }
+    for (const ImageViewId id : idle) {
+        // Holds no host handle: the buffer cache makes and frees those.
+        slot_image_views.erase(id);
+    }
+    VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
 }
 
 template <class P>

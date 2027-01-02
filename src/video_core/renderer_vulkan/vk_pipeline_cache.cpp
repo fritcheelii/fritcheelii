@@ -3290,10 +3290,12 @@ GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline) noexc
             mode = NativePendingMode::Wait;
         }
     }
+    const bool data_draw = DrawExistsForItsData(maxwell3d->regs.rasterize_enable != 0,
+                                                maxwell3d->regs.transform_feedback_enabled != 0);
     // Native draws are judged by the heuristic only when a mode other than Wait is chosen.
     const bool can_discard = CanDiscardPendingDraw(
         native, maxwell3d->regs.zeta_enable != 0, draw_state.draw_element_count,
-        draw_state.draw_element_count, native && mode != NativePendingMode::Wait);
+        draw_state.draw_element_count, native && mode != NativePendingMode::Wait, data_draw);
     bool discard = can_discard;
     if (native) {
         switch (DecideNativePending(mode, can_discard, native_wait_budget_us)) {

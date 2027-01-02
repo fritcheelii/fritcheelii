@@ -1289,8 +1289,23 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
         }
 
         std::scoped_lock lock{submit_mutex};
-        switch (const VkResult result = master_semaphore->SubmitQueue(
-                    cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore, signal_value)) {
+        const auto submit = [&] {
+            return master_semaphore->SubmitQueue(cmdbuf, upload_cmdbuf, signal_semaphore,
+                                                 wait_semaphore, signal_value);
+        };
+        VkResult result = submit();
+        if (result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
+            // A submit refused for memory queues nothing and leaves its semaphores as they were.
+            // Work that is done can give the driver the memory back.
+            LOG_ERROR(Render_Vulkan,
+                      "vkQueueSubmit failed with memory error ({}), retrying once GPU is idle",
+                      static_cast<int>(result));
+            result = device.GetLogical().WaitIdle();
+            if (result == VK_SUCCESS) {
+                result = submit();
+            }
+        }
+        switch (result) {
         case VK_SUCCESS:
             // Log successful queue submission
             if (GPU::Logging::IsActive() &&
