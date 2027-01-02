@@ -36,7 +36,7 @@ inline u32 GetStage1DrawThreshold() {
     return threshold;
 }
 
-inline void NoteFrameDraws(u32 draws) {
+inline bool NoteFrameDraws(u32 draws) {
     g_last_frame_draws.store(draws, std::memory_order_relaxed);
     const u32 frames = g_total_frames.fetch_add(1, std::memory_order_relaxed) + 1;
     if (g_current_stage.load(std::memory_order_relaxed) == 0 && frames >= 60) {
@@ -44,11 +44,13 @@ inline void NoteFrameDraws(u32 draws) {
             const u32 streak = g_high_draw_streak.fetch_add(1, std::memory_order_relaxed) + 1;
             if (streak >= 15) {
                 g_current_stage.store(1, std::memory_order_release);
+                return true;
             }
         } else {
             g_high_draw_streak.store(0, std::memory_order_relaxed);
         }
     }
+    return false;
 }
 
 [[nodiscard]] inline u32 GetCurrentStage() {

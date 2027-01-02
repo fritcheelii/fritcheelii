@@ -5036,7 +5036,13 @@ void RasterizerVulkan::TickFrame() {
     }
     ComputePipeline::TickUpscalerTrace();
     VideoCommon::ShaderWarm::NoteFrameDraws(draw_counter);
-    Common::TasStage::NoteFrameDraws(draw_counter);
+    if (Common::TasStage::NoteFrameDraws(tas_frame_draws)) {
+        LOG_INFO(Input,
+                 "FRITCHEELII_TAS_STAGE: entered Stage 1 (3D gameplay) at frame={} (draws={})",
+                 Common::TasStage::g_total_frames.load(std::memory_order_relaxed),
+                 tas_frame_draws);
+    }
+    tas_frame_draws = 0;
     draw_counter = 0;
     pending_native_work = false;
     pipeline_cache.TickFrame();
@@ -5548,6 +5554,7 @@ void RasterizerVulkan::FlushWork() {
         }();
         legacy_budget = forced_draws != 0 ? forced_draws : (device.IsMoltenVK() ? 128U : 4096U);
     }
+    ++tas_frame_draws;
     switch (SubmissionPolicy::Advance(draw_counter, native, android, budget, legacy_budget)) {
     case SubmissionPolicy::Action::None:
         break;

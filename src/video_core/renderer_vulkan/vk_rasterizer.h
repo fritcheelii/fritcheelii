@@ -353,6 +353,7 @@ private:
     boost::container::static_vector<VkSampler, MAX_TEXTURES> sampler_handles;
 
     u32 draw_counter = 0;
+    u32 tas_frame_draws = 0;
 #ifdef NX2_OCARINA_UPSCALE
     std::optional<u64> oot_camera_sample_frame;
     struct OcarinaMotionTrace {
